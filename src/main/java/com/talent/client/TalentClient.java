@@ -30,6 +30,7 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -72,19 +73,18 @@ public class TalentClient implements ClientModInitializer {
         }
     }
 
-    static final String[] PANELS = {"HUD", "Items", "Alerts", "Commands", "Visual", "Boost", "Money",
-            "Giveaway", "Style"};
+    static final String[] PANELS = {"HUD", "PvP", "Alerts", "Boost", "Money", "Giveaway", "Style"};
     static final String[] COLOR_NAMES = {"White", "Sky", "Pink", "Purple", "Green", "Gold", "Red", "Forest", "Rainbow"};
     private static final int[] COLORS = {0xFFFFFFFF, 0xFF6FC3FF, 0xFFFF7EC8, 0xFFB38CFF, 0xFF5CE68A, 0xFFFFC940,
             0xFFFF5C5C, 0xFF7BD88F};
     static final String[] DARK_NAMES = {"Light", "Medium", "Solid"};
-    static final int[] DARKS = {0x700C1610, 0xD00C1610, 0xF40C1610};
+    static final int[] DARKS = {0x70140E22, 0xD0140E22, 0xF4140E22};
     private static final Pattern PAID = Pattern.compile(
             "^([A-Za-z0-9_.]{1,17}) paid you \\$ ?([0-9][0-9.,]*[KMBT]?)\\.?$", Pattern.CASE_INSENSITIVE);
     static final List<Feature> features = new ArrayList<>();
     private static final List<Long> clicks = new ArrayList<>();
     private static final long started = System.currentTimeMillis();
-    static int colorIndex = 7;
+    static int colorIndex = 3;
     static int darkIndex = 1;
     private record Toast(String text, boolean good, long time) { }
 
@@ -116,7 +116,7 @@ public class TalentClient implements ClientModInitializer {
     }
 
     private static void counter(String id, String label, String desc, Item item) {
-        Feature f = add("Items", id, label, desc);
+        Feature f = add("PvP", id, label, desc);
         f.item = item;
         f.limits = new int[] {0, 2, 8, 16, 64};
     }
@@ -127,12 +127,6 @@ public class TalentClient implements ClientModInitializer {
         f.limits = limits;
         f.test = test;
         f.warning = warning;
-    }
-
-    private static void command(String id, String label, String desc, String command) {
-        Feature f = add("Commands", id, label, desc);
-        f.command = command;
-        f.isButton = true;
     }
 
     private static void toggle(String panel, String id, String label, String desc) {
@@ -149,37 +143,7 @@ public class TalentClient implements ClientModInitializer {
         info("cps", "CPS", "Shows your left clicks per second.", mc -> "CPS " + clicks.size());
         info("ping", "Ping", "Shows your delay to the server.", mc -> ping(mc));
         info("xyz", "Coordinates", "Shows where you are.", mc -> "XYZ " + mc.player.getBlockX() + " " + mc.player.getBlockY() + " " + mc.player.getBlockZ());
-        info("nether", "Nether Coords", "Converts your position between Nether and Overworld.", mc -> netherCoords(mc));
-        info("facing", "Facing", "Which way you are looking.", mc -> "Facing " + mc.player.getDirection().getName());
-        info("yaw", "Yaw", "Your left and right look angle.", mc -> String.format("Yaw %.1f", net.minecraft.util.Mth.wrapDegrees(mc.player.getYRot())));
-        info("pitch", "Pitch", "Your up and down look angle.", mc -> String.format("Pitch %.1f", mc.player.getXRot()));
-        info("chunk", "Chunk", "Which chunk you are in.", mc -> "Chunk " + (mc.player.getBlockX() >> 4) + " " + (mc.player.getBlockZ() >> 4));
-        info("inchunk", "Spot In Chunk", "Your block position inside the chunk.", mc -> "In chunk " + (mc.player.getBlockX() & 15) + " " + (mc.player.getBlockZ() & 15));
-        info("biome", "Biome", "The biome you are standing in.", mc -> "Biome " + mc.level.getBiome(mc.player.blockPosition()).getRegisteredName().replace("minecraft:", ""));
-        info("light", "Light Level", "Light where you stand.", mc -> "Light " + mc.level.getMaxLocalRawBrightness(mc.player.blockPosition()));
-        info("speed", "Speed", "Blocks per second.", mc -> String.format("Speed %.1f b/s", speed));
         info("clock", "Clock", "Real time from your computer.", mc -> "Time " + LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a")));
-        info("date", "Date", "Today's date.", mc -> LocalDate.now().toString());
-        info("played", "Play Time", "How long the game has been open.", mc -> "Played " + span(System.currentTimeMillis() - started));
-        info("day", "World Day", "Which in-game day it is.", mc -> "Day " + (mc.level.getDayTime() / 24000));
-        info("mctime", "Game Time", "The time inside Minecraft.", mc -> gameTime(mc));
-        info("memory", "Memory", "How much memory the game is using.", mc -> memory());
-        info("online", "Players Online", "How many players the server lists.", mc -> mc.getConnection() == null ? null : "Online " + mc.getConnection().getOnlinePlayers().size());
-        info("server", "Server", "The server you are on.", mc -> mc.getCurrentServer() == null ? "Singleplayer" : mc.getCurrentServer().ip);
-        info("health", "Health", "Your health as a number.", mc -> String.format("Health %.1f", mc.player.getHealth()));
-        info("absorb", "Absorption", "Your extra yellow health.", mc -> String.format("Absorption %.1f", mc.player.getAbsorptionAmount()));
-        info("food", "Food", "Your hunger as a number.", mc -> "Food " + mc.player.getFoodData().getFoodLevel());
-        info("sat", "Saturation", "Hidden hunger that drains first.", mc -> String.format("Saturation %.1f", mc.player.getFoodData().getSaturationLevel()));
-        info("armorpts", "Armor Points", "Your total armor value.", mc -> "Armor " + mc.player.getArmorValue());
-        info("level", "XP Level", "Your experience level.", mc -> "Level " + mc.player.experienceLevel);
-        info("slots", "Free Slots", "Empty spaces in your inventory.", mc -> "Free slots " + freeSlots(mc));
-        info("held", "Held Item", "Name of the item in your hand.", mc -> mc.player.getMainHandItem().isEmpty() ? null : mc.player.getMainHandItem().getHoverName().getString());
-        info("helddur", "Held Durability", "Uses left on your held item.", mc -> durability("Held", mc.player.getMainHandItem()));
-        info("durhead", "Helmet Durability", "Uses left on your helmet.", mc -> durability("Helmet", mc.player.getItemBySlot(EquipmentSlot.HEAD)));
-        info("durchest", "Chestplate Durability", "Uses left on your chestplate.", mc -> durability("Chestplate", mc.player.getItemBySlot(EquipmentSlot.CHEST)));
-        info("durlegs", "Leggings Durability", "Uses left on your leggings.", mc -> durability("Leggings", mc.player.getItemBySlot(EquipmentSlot.LEGS)));
-        info("durfeet", "Boots Durability", "Uses left on your boots.", mc -> durability("Boots", mc.player.getItemBySlot(EquipmentSlot.FEET)));
-        info("duroffhand", "Offhand Durability", "Uses left on your offhand.", mc -> durability("Offhand", mc.player.getItemBySlot(EquipmentSlot.OFFHAND)));
         counter("n_totem_of_undying", "Totems", "Counts your totems. Right click: set a low warning.", Items.TOTEM_OF_UNDYING);
         counter("n_end_crystal", "Crystals", "Counts your crystals. Right click: set a low warning.", Items.END_CRYSTAL);
         counter("n_obsidian", "Obsidian", "Counts your obsidian. Right click: set a low warning.", Items.OBSIDIAN);
@@ -187,133 +151,32 @@ public class TalentClient implements ClientModInitializer {
         counter("n_glowstone", "Glowstone", "Counts your glowstone. Right click: set a low warning.", Items.GLOWSTONE);
         counter("n_ender_pearl", "Pearls", "Counts your pearls. Right click: set a low warning.", Items.ENDER_PEARL);
         counter("n_golden_apple", "Gapples", "Counts your gapples. Right click: set a low warning.", Items.GOLDEN_APPLE);
-        counter("n_enchanted_golden_apple", "God Apples", "Counts your god apples. Right click: set a low warning.", Items.ENCHANTED_GOLDEN_APPLE);
         counter("n_experience_bottle", "XP Bottles", "Counts your xp bottles. Right click: set a low warning.", Items.EXPERIENCE_BOTTLE);
-        counter("n_arrow", "Arrows", "Counts your arrows. Right click: set a low warning.", Items.ARROW);
-        counter("n_cobweb", "Cobwebs", "Counts your cobwebs. Right click: set a low warning.", Items.COBWEB);
-        counter("n_water_bucket", "Water", "Counts your water. Right click: set a low warning.", Items.WATER_BUCKET);
-        counter("n_lava_bucket", "Lava", "Counts your lava. Right click: set a low warning.", Items.LAVA_BUCKET);
-        counter("n_firework_rocket", "Rockets", "Counts your rockets. Right click: set a low warning.", Items.FIREWORK_ROCKET);
-        counter("n_elytra", "Elytras", "Counts your elytras. Right click: set a low warning.", Items.ELYTRA);
-        counter("n_shield", "Shields", "Counts your shields. Right click: set a low warning.", Items.SHIELD);
-        counter("n_cooked_beef", "Steak", "Counts your steak. Right click: set a low warning.", Items.COOKED_BEEF);
-        counter("n_golden_carrot", "Gold Carrots", "Counts your gold carrots. Right click: set a low warning.", Items.GOLDEN_CARROT);
-        counter("n_bread", "Bread", "Counts your bread. Right click: set a low warning.", Items.BREAD);
-        counter("n_diamond", "Diamonds", "Counts your diamonds. Right click: set a low warning.", Items.DIAMOND);
-        counter("n_diamond_block", "Diamond Blocks", "Counts your diamond blocks. Right click: set a low warning.", Items.DIAMOND_BLOCK);
-        counter("n_netherite_ingot", "Netherite", "Counts your netherite. Right click: set a low warning.", Items.NETHERITE_INGOT);
-        counter("n_netherite_scrap", "Scrap", "Counts your scrap. Right click: set a low warning.", Items.NETHERITE_SCRAP);
-        counter("n_ancient_debris", "Debris", "Counts your debris. Right click: set a low warning.", Items.ANCIENT_DEBRIS);
-        counter("n_emerald", "Emeralds", "Counts your emeralds. Right click: set a low warning.", Items.EMERALD);
-        counter("n_emerald_block", "Emerald Blocks", "Counts your emerald blocks. Right click: set a low warning.", Items.EMERALD_BLOCK);
-        counter("n_gold_ingot", "Gold", "Counts your gold. Right click: set a low warning.", Items.GOLD_INGOT);
-        counter("n_iron_ingot", "Iron", "Counts your iron. Right click: set a low warning.", Items.IRON_INGOT);
-        counter("n_coal", "Coal", "Counts your coal. Right click: set a low warning.", Items.COAL);
-        counter("n_redstone", "Redstone", "Counts your redstone. Right click: set a low warning.", Items.REDSTONE);
-        counter("n_lapis_lazuli", "Lapis", "Counts your lapis. Right click: set a low warning.", Items.LAPIS_LAZULI);
-        counter("n_quartz", "Quartz", "Counts your quartz. Right click: set a low warning.", Items.QUARTZ);
-        counter("n_amethyst_shard", "Amethyst", "Counts your amethyst. Right click: set a low warning.", Items.AMETHYST_SHARD);
-        counter("n_shulker_box", "Plain Shulkers", "Counts your plain shulkers. Right click: set a low warning.", Items.SHULKER_BOX);
-        counter("n_ender_chest", "Ender Chests", "Counts your ender chests. Right click: set a low warning.", Items.ENDER_CHEST);
-        counter("n_chest", "Chests", "Counts your chests. Right click: set a low warning.", Items.CHEST);
-        counter("n_hopper", "Hoppers", "Counts your hoppers. Right click: set a low warning.", Items.HOPPER);
-        counter("n_spawner", "Spawners", "Counts your spawners. Right click: set a low warning.", Items.SPAWNER);
-        counter("n_tnt", "TNT", "Counts your tnt. Right click: set a low warning.", Items.TNT);
-        counter("n_gunpowder", "Gunpowder", "Counts your gunpowder. Right click: set a low warning.", Items.GUNPOWDER);
-        counter("n_blaze_rod", "Blaze Rods", "Counts your blaze rods. Right click: set a low warning.", Items.BLAZE_ROD);
-        counter("n_ender_eye", "Eyes of Ender", "Counts your eyes of ender. Right click: set a low warning.", Items.ENDER_EYE);
-        counter("n_slime_ball", "Slime", "Counts your slime. Right click: set a low warning.", Items.SLIME_BALL);
-        counter("n_string", "String", "Counts your string. Right click: set a low warning.", Items.STRING);
-        counter("n_bone", "Bones", "Counts your bones. Right click: set a low warning.", Items.BONE);
-        counter("n_rotten_flesh", "Rotten Flesh", "Counts your rotten flesh. Right click: set a low warning.", Items.ROTTEN_FLESH);
-        counter("n_sugar_cane", "Sugar Cane", "Counts your sugar cane. Right click: set a low warning.", Items.SUGAR_CANE);
-        counter("n_cactus", "Cactus", "Counts your cactus. Right click: set a low warning.", Items.CACTUS);
-        counter("n_kelp", "Kelp", "Counts your kelp. Right click: set a low warning.", Items.KELP);
-        counter("n_bamboo", "Bamboo", "Counts your bamboo. Right click: set a low warning.", Items.BAMBOO);
-        counter("n_pumpkin", "Pumpkins", "Counts your pumpkins. Right click: set a low warning.", Items.PUMPKIN);
-        counter("n_melon_slice", "Melons", "Counts your melons. Right click: set a low warning.", Items.MELON_SLICE);
-        counter("n_wheat", "Wheat", "Counts your wheat. Right click: set a low warning.", Items.WHEAT);
-        counter("n_carrot", "Carrots", "Counts your carrots. Right click: set a low warning.", Items.CARROT);
-        counter("n_potato", "Potatoes", "Counts your potatoes. Right click: set a low warning.", Items.POTATO);
-        counter("n_nether_wart", "Nether Wart", "Counts your nether wart. Right click: set a low warning.", Items.NETHER_WART);
-        counter("n_oak_log", "Oak Logs", "Counts your oak logs. Right click: set a low warning.", Items.OAK_LOG);
-        counter("n_cobblestone", "Cobblestone", "Counts your cobblestone. Right click: set a low warning.", Items.COBBLESTONE);
-        counter("n_trident", "Tridents", "Counts your tridents. Right click: set a low warning.", Items.TRIDENT);
-        counter("n_mace", "Maces", "Counts your maces. Right click: set a low warning.", Items.MACE);
-        counter("n_nether_star", "Nether Stars", "Counts your nether stars. Right click: set a low warning.", Items.NETHER_STAR);
-        counter("n_dragon_head", "Dragon Heads", "Counts your dragon heads. Right click: set a low warning.", Items.DRAGON_HEAD);
         alert("lowhp", "Low Health", "Warns when health is low.", new int[] {8, 6, 10, 14}, (mc, n) -> mc.player.getHealth() <= n, "LOW HEALTH");
-        alert("lowfood", "Low Food", "Warns when hunger is low.", new int[] {6, 10, 14}, (mc, n) -> mc.player.getFoodData().getFoodLevel() <= n, "EAT SOMETHING");
         alert("nototem", "No Totem", "Warns when your offhand has no totem.", new int[] {0}, (mc, n) -> !mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING), "NO TOTEM IN OFFHAND");
         alert("lowtotem", "Low Totems", "Warns when totems are running out.", new int[] {2, 1, 4, 8}, (mc, n) -> count(mc, Items.TOTEM_OF_UNDYING) < n, "LOW TOTEMS");
-        alert("lowpearl", "Low Pearls", "Warns when pearls are running out.", new int[] {4, 8, 16}, (mc, n) -> count(mc, Items.ENDER_PEARL) < n, "LOW PEARLS");
-        alert("lowcrystal", "Low Crystals", "Warns when crystals are running out.", new int[] {16, 32, 64}, (mc, n) -> count(mc, Items.END_CRYSTAL) < n, "LOW CRYSTALS");
-        alert("lowobby", "Low Obsidian", "Warns when obsidian is running out.", new int[] {16, 32, 64}, (mc, n) -> count(mc, Items.OBSIDIAN) < n, "LOW OBSIDIAN");
-        alert("lowgap", "Low Gapples", "Warns when golden apples are running out.", new int[] {8, 16, 32}, (mc, n) -> count(mc, Items.GOLDEN_APPLE) < n, "LOW GAPPLES");
-        alert("lowxp", "Low XP Bottles", "Warns when XP bottles are running out.", new int[] {16, 32, 64}, (mc, n) -> count(mc, Items.EXPERIENCE_BOTTLE) < n, "LOW XP BOTTLES");
-        alert("lowrocket", "Low Rockets", "Warns when rockets are running out.", new int[] {8, 16, 64}, (mc, n) -> count(mc, Items.FIREWORK_ROCKET) < n, "LOW ROCKETS");
-        alert("lowarrow", "Low Arrows", "Warns when arrows are running out.", new int[] {8, 16, 64}, (mc, n) -> count(mc, Items.ARROW) < n, "LOW ARROWS");
-        alert("brkhead", "Helmet Breaking", "Warns when your helmet is nearly broken (percent).", new int[] {20, 10, 35, 50}, (mc, n) -> worn(mc.player.getItemBySlot(EquipmentSlot.HEAD)) < n, "HELMET ALMOST BROKEN");
-        alert("brkchest", "Chestplate Breaking", "Warns when your chestplate is nearly broken (percent).", new int[] {20, 10, 35, 50}, (mc, n) -> worn(mc.player.getItemBySlot(EquipmentSlot.CHEST)) < n, "CHESTPLATE ALMOST BROKEN");
-        alert("brklegs", "Leggings Breaking", "Warns when your leggings is nearly broken (percent).", new int[] {20, 10, 35, 50}, (mc, n) -> worn(mc.player.getItemBySlot(EquipmentSlot.LEGS)) < n, "LEGGINGS ALMOST BROKEN");
-        alert("brkfeet", "Boots Breaking", "Warns when your boots is nearly broken (percent).", new int[] {20, 10, 35, 50}, (mc, n) -> worn(mc.player.getItemBySlot(EquipmentSlot.FEET)) < n, "BOOTS ALMOST BROKEN");
-        alert("brkmainhand", "Held Item Breaking", "Warns when your held item is nearly broken (percent).", new int[] {20, 10, 35, 50}, (mc, n) -> worn(mc.player.getItemBySlot(EquipmentSlot.MAINHAND)) < n, "HELD ITEM ALMOST BROKEN");
-        alert("full", "Inventory Full", "Warns when you have no empty slot.", new int[] {0}, (mc, n) -> freeSlots(mc) == 0, "INVENTORY FULL");
-        alert("fire", "On Fire", "Warns when you are burning.", new int[] {0}, (mc, n) -> mc.player.isOnFire(), "YOU ARE ON FIRE");
-        alert("air", "Low Air", "Warns when you are drowning.", new int[] {0}, (mc, n) -> mc.player.getAirSupply() < 80, "LOW AIR");
-        alert("lowy", "Near Void", "Warns when you are very low down.", new int[] {-60, -50, 0}, (mc, n) -> mc.player.getBlockY() <= n, "VERY LOW Y LEVEL");
-        command("c_ah", "Auction House", "Open the auction house. Types /ah in chat; press Enter to send.", "/ah");
-        command("c_ahs", "Sell On AH", "List your held item. Add the price. Types /ah sell in chat; press Enter to send.", "/ah sell ");
-        command("c_orders", "Orders", "Open buy orders. Types /orders in chat; press Enter to send.", "/orders");
-        command("c_sell", "Sell", "Open the sell menu. Types /sell in chat; press Enter to send.", "/sell");
-        command("c_rtp", "Random TP", "Teleport somewhere random. Types /rtp in chat; press Enter to send.", "/rtp");
-        command("c_spawn", "Spawn", "Go to spawn. Types /spawn in chat; press Enter to send.", "/spawn");
-        command("c_home", "Home", "Go to your home. Types /home in chat; press Enter to send.", "/home");
-        command("c_sethome", "Set Home", "Save a home here. Types /sethome in chat; press Enter to send.", "/sethome");
-        command("c_tpa", "TPA", "Ask to teleport to a player. Types /tpa in chat; press Enter to send.", "/tpa ");
-        command("c_tpahere", "TPA Here", "Ask a player to come to you. Types /tpahere in chat; press Enter to send.", "/tpahere ");
-        command("c_pay", "Pay", "Send money. Add name and amount. Types /pay in chat; press Enter to send.", "/pay ");
-        command("c_bal", "Balance", "Check your money. Types /bal in chat; press Enter to send.", "/bal");
-        command("c_baltop", "Richest", "See the richest players. Types /baltop in chat; press Enter to send.", "/baltop");
-        command("c_bounty", "Bounties", "See bounties. Types /bounty in chat; press Enter to send.", "/bounty");
-        command("c_team", "Team", "Team commands. Types /team in chat; press Enter to send.", "/team ");
-        command("c_settings", "Server Settings", "Open server settings. Types /settings in chat; press Enter to send.", "/settings");
-        command("c_rules", "Rules", "Read the server rules. Types /rules in chat; press Enter to send.", "/rules");
-        toggle("Visual", "watermark", "Watermark", "Shows the LostClient logo on screen.");
-        toggle("Visual", "list", "Enabled List", "Shows everything you have switched on.");
-        toggle("Visual", "keys", "Keystrokes", "Shows your movement keys.");
-        toggle("Visual", "armorhud", "Armor Display", "Shows the gear you are wearing and holding.");
-        toggle("Visual", "potions", "Potion Timers", "Time left on your effects.");
-        toggle("Visual", "dot", "Dot Crosshair", "Adds a dot. Right click: size.");
-        toggle("Visual", "h_cross", "Hide Crosshair", "Hides the normal crosshair.");
-        toggle("Visual", "h_score", "Hide Scoreboard", "Hides the side scoreboard.");
-        toggle("Visual", "h_boss", "Hide Boss Bar", "Hides bars at the top.");
-        toggle("Visual", "h_effects", "Hide Effect Icons", "Hides potion icons.");
-        toggle("Visual", "h_title", "Hide Titles", "Hides big screen messages.");
-        toggle("Visual", "h_held", "Hide Item Name", "Hides the name above the hotbar.");
+        toggle("HUD", "watermark", "Watermark", "Shows the Owl V1 logo on screen.");
+        toggle("HUD", "list", "Enabled List", "Shows everything you have switched on.");
+        toggle("HUD", "keys", "Keystrokes", "Shows your movement keys.");
+        toggle("PvP", "armorhud", "Armor Display", "Shows the gear you are wearing and holding.");
+        toggle("PvP", "potions", "Potion Timers", "Time left on your effects.");
+        toggle("HUD", "dot", "Dot Crosshair", "Adds a dot. Right click: size.");
+        toggle("HUD", "h_score", "Hide Scoreboard", "Hides the side scoreboard.");
         toggle("Boost", "potato", "Potato Graphics", "Lowest common settings for more FPS.");
         toggle("Boost", "norain", "No Rain", "Hides rain and storms on your screen.");
         toggle("Boost", "sprint", "Toggle Sprint", "Press sprint once to keep running.");
-        toggle("Boost", "sneak", "Toggle Sneak", "Press sneak once to stay sneaking.");
         toggle("Boost", "particles", "Few Particles", "Fewer particles.");
         toggle("Boost", "clouds", "No Clouds", "Turns clouds off.");
         toggle("Boost", "shadows", "No Entity Shadows", "Removes shadows under mobs.");
-        toggle("Boost", "smooth", "No Smooth Light", "Turns smooth lighting off.");
-        toggle("Boost", "short", "Short View", "Render distance 6.");
-        toggle("Boost", "vsync", "VSync Off", "Stops your screen limiting FPS.");
         toggle("Boost", "maxfps", "Unlimited FPS", "Removes the FPS cap.");
         toggle("Boost", "bob", "No View Bobbing", "Stops the camera bouncing.");
-        toggle("Boost", "nausea", "No Screen Wobble", "Stops nausea and portal wobble.");
-        toggle("Boost", "fovfx", "Steady FOV", "Stops FOV changing with speed.");
         toggle("Boost", "tilt", "No Hurt Shake", "Stops the camera tilting when hit.");
         toggle("Money", "popups", "Pay Popups", "Shows when someone pays you.");
         moneyInfo("earned", "Money Earned", "Money received since the game started.", mc -> "Earned $" + money(earned));
-        moneyInfo("paycount", "Payments Got", "How many payments you received.", mc -> "Payments " + payments);
-        moneyInfo("bigpay", "Biggest Payment", "Your biggest payment this session.", mc -> "Biggest $" + money(biggest));
         moneyInfo("lastpay", "Last Payer", "Who paid you last.", mc -> lastPayer.isEmpty() ? null : "Last from " + lastPayer);
         moneyInfo("rate", "Money Per Hour", "Earnings per hour this session.", mc -> "Per hour $" + money(earned * 3600000.0 / Math.max(60000, System.currentTimeMillis() - started)));
         Giveaway.addButtons();
-        toggle("Style", "fireflies", "Forest Menu", "Trees and fireflies behind the menu.");
+        toggle("Style", "fireflies", "Night Menu", "Night forest behind the menu.");
         toggle("Style", "toasts", "Pop Messages", "Shows ON or OFF when you switch something.");
         toggle("Style", "sounds", "Click Sounds", "A soft tick when you use something.");
         button("Style", "color", "Color", "Changes the theme color.");
@@ -326,6 +189,8 @@ public class TalentClient implements ClientModInitializer {
         button("Style", "foldall", "Close Windows", "Closes every category window.");
         button("Style", "alloff", "Turn All Off", "Switches every HUD, item and alert entry off.");
         button("Style", "reset", "Reset Layout", "Puts the menu windows back.");
+        toggle("PvP", "tracker", "Practice Tracker", "Counts your totem pops and clicks per second.");
+        button("PvP", "resetstats", "Reset Tracker", "Starts your practice numbers from zero.");
     }
 
     static boolean on(String id) {
@@ -357,6 +222,7 @@ public class TalentClient implements ClientModInitializer {
             if (mc.player == null || mc.level == null) return;
             Giveaway.tick();
             keybinds(mc);
+            track(mc);
 
             double dx = mc.player.getX() - lastX;
             double dz = mc.player.getZ() - lastZ;
@@ -531,12 +397,12 @@ public class TalentClient implements ClientModInitializer {
         }
         int top = 4;
         if (on("watermark")) {
-            int w = mc.font.width("LostClient") + 26;
+            int w = mc.font.width("Owl V1") + 26;
             int x = swap ? g.guiWidth() - w - 4 : 4;
             g.fill(x, 4, x + w, 22, DARKS[darkIndex]);
             g.fill(x, 22, x + w, 23, accent());
             Logo.small(g, x + 2, 5);
-            g.drawString(mc.font, "LostClient", x + 22, 9, accent(), true);
+            g.drawString(mc.font, "Owl V1", x + 22, 9, accent(), true);
             top = 26;
         }
         int column = 4;
@@ -552,6 +418,12 @@ public class TalentClient implements ClientModInitializer {
             widest = Math.max(widest, width);
             box(g, lines.get(i), swap ? g.guiWidth() - column - width : column, y, colors.get(i));
             y += 12;
+        }
+
+        if (on("tracker")) {
+            String stats = "Pops " + pops + "  |  Left " + clicks.size() + " (best " + bestLeft + ")  |  Right "
+                    + useClicks.size() + " (best " + bestRight + ")";
+            box(g, stats, (g.guiWidth() - mc.font.width(stats)) / 2 - 3, g.guiHeight() - 68, accent());
         }
 
         if (on("potions")) {
@@ -651,6 +523,36 @@ public class TalentClient implements ClientModInitializer {
         }
     }
 
+    // ---------- practice tracker ----------
+    private static final List<Long> useClicks = new ArrayList<>();
+    private static boolean useWasDown;
+    private static boolean heldTotem;
+    private static long totemGone;
+    private static int pops;
+    private static int bestLeft;
+    private static int bestRight;
+
+    private static void track(Minecraft mc) {
+        long now = System.currentTimeMillis();
+        boolean down = mc.options.keyUse.isDown();
+        if (down && !useWasDown) useClicks.add(now);
+        useWasDown = down;
+        useClicks.removeIf(time -> now - time > 1000);
+        bestLeft = Math.max(bestLeft, clicks.size());
+        bestRight = Math.max(bestRight, useClicks.size());
+
+        // a pop = a totem leaves your hand and the totem's effects show up
+        boolean holding = mc.player.getMainHandItem().is(Items.TOTEM_OF_UNDYING)
+                || mc.player.getOffhandItem().is(Items.TOTEM_OF_UNDYING);
+        if (heldTotem && !holding) totemGone = now;
+        heldTotem = holding;
+        MobEffectInstance regen = mc.player.getEffect(MobEffects.REGENERATION);
+        if (totemGone > 0 && now - totemGone < 700 && regen != null && regen.getAmplifier() >= 1) {
+            pops++;
+            totemGone = 0;
+        }
+    }
+
     // ---------- what happens when something is clicked ----------
     static void click(Feature f) {
         Minecraft mc = Minecraft.getInstance();
@@ -669,10 +571,15 @@ public class TalentClient implements ClientModInitializer {
                 case "foldall" -> Menu.closeAll();
                 case "alloff" -> {
                     for (Feature other : features) {
-                        if (other.panel.equals("HUD") || other.panel.equals("Items") || other.panel.equals("Alerts")) {
+                        if (other.panel.equals("HUD") || other.panel.equals("PvP") || other.panel.equals("Alerts")) {
                             other.on = false;
                         }
                     }
+                }
+                case "resetstats" -> {
+                    pops = 0;
+                    bestLeft = 0;
+                    bestRight = 0;
                 }
                 default -> Giveaway.click(f.id);
             }
@@ -725,13 +632,13 @@ public class TalentClient implements ClientModInitializer {
 
     // ---------- saving ----------
     private static Path saveFile() {
-        return FabricLoader.getInstance().getConfigDir().resolve("lostclient.txt");
+        return FabricLoader.getInstance().getConfigDir().resolve("owlv1.txt");
     }
 
     private static void load() {
         for (Feature f : features) {
-            f.on = List.of("watermark", "toasts", "sounds", "fireflies").contains(f.id) || f.id.equals("list") || f.id.equals("fps") || f.id.equals("shadow") || f.id.equals("popups");
-            f.fav = List.of("fps", "popups", "potato", "yt_connect", "g_RAFFLE", "g_start", "c_ah").contains(f.id);
+            f.on = List.of("watermark", "toasts", "sounds", "fireflies", "tracker").contains(f.id) || f.id.equals("list") || f.id.equals("fps") || f.id.equals("shadow") || f.id.equals("popups");
+            f.fav = List.of("fps", "popups", "potato", "yt_connect", "g_RAFFLE", "g_start", "tracker").contains(f.id);
         }
         try {
             if (!Files.exists(saveFile())) return;
@@ -762,7 +669,7 @@ public class TalentClient implements ClientModInitializer {
                 }
             }
         } catch (IOException | RuntimeException e) {
-            System.err.println("LostClient could not load settings: " + e);
+            System.err.println("Owl V1 could not load settings: " + e);
         }
     }
 
@@ -778,7 +685,7 @@ public class TalentClient implements ClientModInitializer {
         try {
             Files.write(saveFile(), lines);
         } catch (IOException e) {
-            System.err.println("LostClient could not save settings: " + e);
+            System.err.println("Owl V1 could not save settings: " + e);
         }
     }
 }

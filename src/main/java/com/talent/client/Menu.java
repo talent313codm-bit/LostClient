@@ -43,10 +43,10 @@ final class Menu extends Screen {
     private String dragging;
     private int grabX;
     private int grabY;
-    private final long opened = System.currentTimeMillis();
+    private final Map<String, Long> appeared = new LinkedHashMap<>();
 
     Menu() {
-        super(Component.literal("LostClient"));
+        super(Component.literal("Owl V1"));
     }
 
     static void resetLayout() {
@@ -72,7 +72,7 @@ final class Menu extends Screen {
         return new ItemStack(switch (name) {
             case "Favorites" -> Items.NETHER_STAR;
             case "HUD" -> Items.COMPASS;
-            case "Items" -> Items.CHEST;
+            case "PvP" -> Items.END_CRYSTAL;
             case "Alerts" -> Items.BELL;
             case "Commands" -> Items.WRITABLE_BOOK;
             case "Visual" -> Items.SPYGLASS;
@@ -125,6 +125,7 @@ final class Menu extends Screen {
 
     private void open(String name) {
         int[] at = window(name);
+        appeared.remove(name);
         at[2] = 1 - at[2];
         if (at[2] == 0) return;
         // put a newly opened window in the first free column
@@ -251,23 +252,23 @@ final class Menu extends Screen {
         g.fill(0, 0, width, height, DIMS[dim]);
         if (TalentClient.on("fireflies")) forest(g);
         int accent = TalentClient.accent();
-        // short slide-in when the menu opens
-        float left = 1f - Math.min(1f, (System.currentTimeMillis() - opened) / 160f);
-        int slide = (int) (left * left * 24);
         Feature hovered = null;
 
         for (String name : visible()) {
             g.nextStratum();
             int[] at = window(name);
+            // each window glides in when it first appears
+            long born = appeared.computeIfAbsent(name, key -> System.currentTimeMillis());
+            float left = 1f - Math.min(1f, (System.currentTimeMillis() - born) / 180f);
             int x = at[0];
-            int y = at[1] + slide;
+            int y = at[1] + (int) (left * left * 24);
             int w = widthOf(name);
             int body = bodyHeight(name);
             round(g, x - 1, y - 1, w + 2, HEAD + body + 2, fade(accent, 0x55));
             round(g, x, y, w, HEAD + body, TalentClient.DARKS[TalentClient.darkIndex]);
             if (name.equals("Main")) Logo.small(g, x + 3, y + 2);
             else g.renderItem(icon(name), x + 3, y + 2);
-            g.drawString(font, name.equals("Main") ? "LostClient" : name, x + 23, y + 6, 0xFFFFFFFF, false);
+            g.drawString(font, name.equals("Main") ? "Owl V1" : name, x + 23, y + 6, 0xFFFFFFFF, false);
             g.fill(x + 6, y + HEAD - 1, x + w - 6, y + HEAD, accent);
             if (at[3] == 1) continue;
             y += HEAD + 1;
@@ -284,7 +285,7 @@ final class Menu extends Screen {
         g.nextStratum();
         int barW = Math.min(220, width - 20);
         round(g, width / 2 - barW / 2 - 1, 5, barW + 2, 20, fade(accent, 0x77));
-        round(g, width / 2 - barW / 2, 6, barW, 18, 0xF40C1610);
+        round(g, width / 2 - barW / 2, 6, barW, 18, 0xF4140E22);
         super.render(g, mouseX, mouseY, delta);
         g.drawString(font, "Left: use | Right: settings | Middle: set key", 6, height - 11, fade(accent, 0xFF), true);
 
@@ -317,7 +318,7 @@ final class Menu extends Screen {
             int tall = 26 + (i * 37 % 29);
             for (int row = 0; row < tall; row += 3) {
                 int half = 2 + row * 11 / tall - (row % 12 == 9 ? 3 : 0);
-                g.fill(x - half, height - tall + row, x + half, height - tall + row + 3, 0xB0061A12);
+                g.fill(x - half, height - tall + row, x + half, height - tall + row + 3, 0xB0120A26);
             }
         }
         double time = System.currentTimeMillis() / 1000.0;
@@ -325,8 +326,8 @@ final class Menu extends Screen {
             int x = (int) ((i * 97 + 31) % Math.max(1, width) + Math.sin(time * 0.5 + i) * 14);
             int y = (int) (height - 8 - (i * 53 % Math.max(1, height - 16)) + Math.cos(time * 0.7 + i * 2) * 9);
             int glow = (int) (110 + 100 * Math.sin(time * 2 + i * 1.7));
-            g.fill(x - 1, y - 1, x + 3, y + 3, fade(0xFFC6FF78, glow / 5));
-            g.fill(x, y, x + 2, y + 2, fade(0xFFC6FF78, Math.max(0, glow)));
+            g.fill(x - 1, y - 1, x + 3, y + 3, fade(0xFFFFD36E, glow / 5));
+            g.fill(x, y, x + 2, y + 2, fade(0xFFFFD36E, Math.max(0, glow)));
         }
     }
 
@@ -421,7 +422,7 @@ final class Menu extends Screen {
         int x = Math.max(0, Math.min(mouseX + 10, width - 162));
         int y = Math.max(0, Math.min(mouseY + 10, height - lines.size() * 10 - 8));
         round(g, x - 1, y - 1, 162, lines.size() * 10 + 8, TalentClient.accent());
-        round(g, x, y, 160, lines.size() * 10 + 6, 0xFA0C1610);
+        round(g, x, y, 160, lines.size() * 10 + 6, 0xFA140E22);
         for (int i = 0; i < lines.size(); i++) {
             g.drawString(font, lines.get(i), x + 5, y + 4 + i * 10, 0xFFFFFFFF, false);
         }

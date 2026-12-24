@@ -2,8 +2,8 @@
  "schemaVersion": 1,
  "id": "talentclient",
  "version": "1.0.0",
- "name": "LostClient",
- "description": "Forest themed menu, HUD and giveaways. Made By Talent.",
+ "name": "Owl V1",
+ "description": "Night themed menu, HUD, practice tracker and giveaways. Made By Talent.",
  "environment": "client",
  "entrypoints": {
   "client": [
