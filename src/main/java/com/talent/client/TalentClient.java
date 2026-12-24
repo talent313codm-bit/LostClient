@@ -26,9 +26,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -40,7 +38,7 @@ import net.minecraft.world.level.Level;
 import org.lwjgl.glfw.GLFW;
 
 public class TalentClient implements ClientModInitializer {
-    private static class Feature {
+    static class Feature {
         final String panel;
         final String id;
         final String label;
@@ -57,6 +55,10 @@ public class TalentClient implements ClientModInitializer {
         BiPredicate<Minecraft, Integer> test;
         String warning;
         String command;
+        int bind;       // keyboard key, 0 = none
+        boolean fav;
+        boolean wasDown;
+        float anim;
 
         Feature(String panel, String id, String label, String desc) {
             this.panel = panel;
@@ -70,36 +72,27 @@ public class TalentClient implements ClientModInitializer {
         }
     }
 
-    private static final String[] PANELS = {"HUD", "Items", "Alerts", "Commands", "Visual", "Boost", "Money",
+    static final String[] PANELS = {"HUD", "Items", "Alerts", "Commands", "Visual", "Boost", "Money",
             "Giveaway", "Style"};
-    private static final String[] COLOR_NAMES = {"White", "Sky", "Pink", "Purple", "Green", "Gold", "Red", "Rainbow"};
+    static final String[] COLOR_NAMES = {"White", "Sky", "Pink", "Purple", "Green", "Gold", "Red", "Forest", "Rainbow"};
     private static final int[] COLORS = {0xFFFFFFFF, 0xFF6FC3FF, 0xFFFF7EC8, 0xFFB38CFF, 0xFF5CE68A, 0xFFFFC940,
-            0xFFFF5C5C};
-    private static final String[] DARK_NAMES = {"Light", "Medium", "Solid"};
-    private static final int[] DARKS = {0x70101014, 0xC0101014, 0xF0101014};
+            0xFFFF5C5C, 0xFF7BD88F};
+    static final String[] DARK_NAMES = {"Light", "Medium", "Solid"};
+    static final int[] DARKS = {0x700C1610, 0xD00C1610, 0xF40C1610};
     private static final Pattern PAID = Pattern.compile(
             "^([A-Za-z0-9_.]{1,17}) paid you \\$ ?([0-9][0-9.,]*[KMBT]?)\\.?$", Pattern.CASE_INSENSITIVE);
-    private static final List<Feature> features = new ArrayList<>();
+    static final List<Feature> features = new ArrayList<>();
     private static final List<Long> clicks = new ArrayList<>();
-    private static final int[][] spots = new int[PANELS.length][]; // x, y, folded, scroll
     private static final long started = System.currentTimeMillis();
-    private static int colorIndex = 1;
-    private static int darkIndex = 1;
-    // menu layout choices you can change in the Style panel
-    private static final int[] WIDTHS = {100, 120, 84};
-    private static final int[] ROW_COUNTS = {8, 12, 16, 5};
-    private static final int[] ROW_HEIGHTS = {13, 16, 11};
-    private static final int[] DIMS = {0x60000000, 0xB0000000, 0x00000000};
-    private static final String[] SIZE_NAMES = {"Normal", "Big", "Small"};
-    private static final String[] DIM_NAMES = {"Soft", "Dark", "Off"};
-    private static int widthPick;
-    private static int rowsPick;
-    private static int heightPick;
-    private static int dimPick;
+    static int colorIndex = 7;
+    static int darkIndex = 1;
+    private record Toast(String text, boolean good, long time) { }
+
+    private static final List<Toast> toasts = new ArrayList<>();
     private static String lastPayer = "";
     private static String popup = "";
     private static long popupTime;
-    private static double earned;
+    static double earned;
     private static double biggest;
     private static int payments;
     private static double speed;
@@ -286,6 +279,7 @@ public class TalentClient implements ClientModInitializer {
         command("c_team", "Team", "Team commands. Types /team in chat; press Enter to send.", "/team ");
         command("c_settings", "Server Settings", "Open server settings. Types /settings in chat; press Enter to send.", "/settings");
         command("c_rules", "Rules", "Read the server rules. Types /rules in chat; press Enter to send.", "/rules");
+        toggle("Visual", "watermark", "Watermark", "Shows the LostClient logo on screen.");
         toggle("Visual", "list", "Enabled List", "Shows everything you have switched on.");
         toggle("Visual", "keys", "Keystrokes", "Shows your movement keys.");
         toggle("Visual", "armorhud", "Armor Display", "Shows the gear you are wearing and holding.");
@@ -319,20 +313,22 @@ public class TalentClient implements ClientModInitializer {
         moneyInfo("lastpay", "Last Payer", "Who paid you last.", mc -> lastPayer.isEmpty() ? null : "Last from " + lastPayer);
         moneyInfo("rate", "Money Per Hour", "Earnings per hour this session.", mc -> "Per hour $" + money(earned * 3600000.0 / Math.max(60000, System.currentTimeMillis() - started)));
         Giveaway.addButtons();
+        toggle("Style", "fireflies", "Forest Menu", "Trees and fireflies behind the menu.");
+        toggle("Style", "toasts", "Pop Messages", "Shows ON or OFF when you switch something.");
+        toggle("Style", "sounds", "Click Sounds", "A soft tick when you use something.");
         button("Style", "color", "Color", "Changes the theme color.");
         button("Style", "back", "Background", "Changes how see-through boxes are.");
         toggle("Style", "shadow", "Text Shadow", "Adds a shadow behind text.");
         toggle("Style", "swap", "Swap HUD Sides", "Moves info right and the list left.");
-        button("Style", "pwidth", "Panel Width", "Makes menu panels wider or narrower.");
-        button("Style", "prows", "Rows Shown", "How many entries each panel shows.");
+        button("Style", "prows", "Window Rows", "How many rows each window shows.");
         button("Style", "pheight", "Row Size", "Makes menu rows taller or shorter.");
         button("Style", "pdim", "Menu Dim", "How dark the game gets behind the menu.");
-        button("Style", "foldall", "Fold All", "Folds or opens every panel.");
+        button("Style", "foldall", "Close Windows", "Closes every category window.");
         button("Style", "alloff", "Turn All Off", "Switches every HUD, item and alert entry off.");
-        button("Style", "reset", "Reset Panels", "Puts the menu panels back.");
+        button("Style", "reset", "Reset Layout", "Puts the menu windows back.");
     }
 
-    private static boolean on(String id) {
+    static boolean on(String id) {
         for (Feature f : features) {
             if (f.id.equals(id)) return f.on;
         }
@@ -360,6 +356,7 @@ public class TalentClient implements ClientModInitializer {
             clicks.removeIf(time -> System.currentTimeMillis() - time > 1000);
             if (mc.player == null || mc.level == null) return;
             Giveaway.tick();
+            keybinds(mc);
 
             double dx = mc.player.getX() - lastX;
             double dz = mc.player.getZ() - lastZ;
@@ -490,13 +487,13 @@ public class TalentClient implements ClientModInitializer {
         }
     }
 
-    private static int accent() {
+    static int accent() {
         if (colorIndex < COLORS.length) return COLORS[colorIndex];
         float hue = (System.currentTimeMillis() % 4000) / 4000f;
         return 0xFF000000 | java.awt.Color.HSBtoRGB(hue, 0.55f, 1f);
     }
 
-    private static int colorOf(Feature f) {
+    static int colorOf(Feature f) {
         if (f.color == 0) return accent();
         return f.color - 1 < COLORS.length ? COLORS[f.color - 1] : accent();
     }
@@ -532,14 +529,24 @@ public class TalentClient implements ClientModInitializer {
                 colors.add(color);
             }
         }
+        int top = 4;
+        if (on("watermark")) {
+            int w = mc.font.width("LostClient") + 26;
+            int x = swap ? g.guiWidth() - w - 4 : 4;
+            g.fill(x, 4, x + w, 22, DARKS[darkIndex]);
+            g.fill(x, 22, x + w, 23, accent());
+            Logo.small(g, x + 2, 5);
+            g.drawString(mc.font, "LostClient", x + 22, 9, accent(), true);
+            top = 26;
+        }
         int column = 4;
         int widest = 0;
-        int y = 4;
+        int y = top;
         for (int i = 0; i < lines.size(); i++) {
             if (y > g.guiHeight() - 80) {
                 column += widest + 4;
                 widest = 0;
-                y = 4;
+                y = top;
             }
             int width = mc.font.width(lines.get(i)) + 6;
             widest = Math.max(widest, width);
@@ -614,6 +621,14 @@ public class TalentClient implements ClientModInitializer {
 
         Giveaway.draw(g);
 
+        toasts.removeIf(toast -> System.currentTimeMillis() - toast.time() > 1800);
+        int ty = g.guiHeight() - 56;
+        for (Toast toast : toasts) {
+            int w = mc.font.width(toast.text()) + 6;
+            box(g, toast.text(), g.guiWidth() - w - 4, ty, toast.good() ? accent() : 0xFFFF7777);
+            ty -= 13;
+        }
+
         if (on("popups") && System.currentTimeMillis() - popupTime < 8000) {
             box(g, popup, (g.guiWidth() - mc.font.width(popup)) / 2 - 3, 20, 0xFF55FF55);
         }
@@ -624,8 +639,20 @@ public class TalentClient implements ClientModInitializer {
         g.drawString(Minecraft.getInstance().font, name, x + 6, y + 5, down ? 0xFF000000 : accent(), false);
     }
 
+    // your own keys for any entry, only while no screen is open
+    private static void keybinds(Minecraft mc) {
+        long window = GLFW.glfwGetCurrentContext();
+        for (Feature f : features) {
+            if (f.bind <= 0) continue;
+            boolean down = GLFW.glfwGetKey(window, f.bind) == GLFW.GLFW_PRESS;
+            boolean pressed = down && !f.wasDown;
+            f.wasDown = down;
+            if (pressed && mc.screen == null) click(f);
+        }
+    }
+
     // ---------- what happens when something is clicked ----------
-    private static void click(Feature f) {
+    static void click(Feature f) {
         Minecraft mc = Minecraft.getInstance();
         if (f.command != null) {
             mc.setScreen(new ChatScreen(f.command, false));
@@ -635,30 +662,11 @@ public class TalentClient implements ClientModInitializer {
             switch (f.id) {
                 case "color" -> colorIndex = (colorIndex + 1) % COLOR_NAMES.length;
                 case "back" -> darkIndex = (darkIndex + 1) % DARKS.length;
-                case "reset" -> java.util.Arrays.fill(spots, null);
-                case "pwidth" -> {
-                    widthPick = (widthPick + 1) % WIDTHS.length;
-                    java.util.Arrays.fill(spots, null);
-                }
-                case "prows" -> {
-                    rowsPick = (rowsPick + 1) % ROW_COUNTS.length;
-                    java.util.Arrays.fill(spots, null);
-                }
-                case "pheight" -> {
-                    heightPick = (heightPick + 1) % ROW_HEIGHTS.length;
-                    java.util.Arrays.fill(spots, null);
-                }
-                case "pdim" -> dimPick = (dimPick + 1) % DIMS.length;
-                case "foldall" -> {
-                    boolean anyOpen = false;
-                    for (int[] spot : spots) {
-                        if (spot != null && spot[2] == 0) anyOpen = true;
-                    }
-                    for (int i = 0; i < spots.length; i++) {
-                        // never fold the Style panel, so this button stays reachable
-                        if (spots[i] != null && !PANELS[i].equals("Style")) spots[i][2] = anyOpen ? 1 : 0;
-                    }
-                }
+                case "reset" -> Menu.resetLayout();
+                case "prows" -> Menu.rowCount = (Menu.rowCount + 1) % 3;
+                case "pheight" -> Menu.rowSize = (Menu.rowSize + 1) % 3;
+                case "pdim" -> Menu.dim = (Menu.dim + 1) % 3;
+                case "foldall" -> Menu.closeAll();
                 case "alloff" -> {
                     for (Feature other : features) {
                         if (other.panel.equals("HUD") || other.panel.equals("Items") || other.panel.equals("Alerts")) {
@@ -671,6 +679,13 @@ public class TalentClient implements ClientModInitializer {
         } else {
             f.on = !f.on;
             apply(f);
+            if (on("toasts")) {
+                toasts.add(new Toast(f.label + (f.on ? "  ON" : "  OFF"), f.on, System.currentTimeMillis()));
+                if (toasts.size() > 4) toasts.remove(0);
+            }
+        }
+        if (on("sounds") && mc.player != null) {
+            mc.player.playSound(net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT.value(), 0.5f, f.on ? 1.7f : 1.2f);
         }
         save();
     }
@@ -715,23 +730,23 @@ public class TalentClient implements ClientModInitializer {
 
     private static void load() {
         for (Feature f : features) {
-            f.on = f.id.equals("list") || f.id.equals("fps") || f.id.equals("shadow") || f.id.equals("popups");
+            f.on = List.of("watermark", "toasts", "sounds", "fireflies").contains(f.id) || f.id.equals("list") || f.id.equals("fps") || f.id.equals("shadow") || f.id.equals("popups");
+            f.fav = List.of("fps", "popups", "potato", "yt_connect", "g_RAFFLE", "g_start", "c_ah").contains(f.id);
         }
         try {
             if (!Files.exists(saveFile())) return;
             for (String text : Files.readAllLines(saveFile())) {
                 String[] parts = text.split(" ");
-                if (parts[0].equals("theme")) {
+                if (parts[0].equals("theme2")) {
                     colorIndex = Integer.parseInt(parts[1]) % COLOR_NAMES.length;
                     darkIndex = Integer.parseInt(parts[2]) % DARKS.length;
-                } else if (parts[0].equals("layout")) {
-                    widthPick = Integer.parseInt(parts[1]) % WIDTHS.length;
-                    rowsPick = Integer.parseInt(parts[2]) % ROW_COUNTS.length;
-                    heightPick = Integer.parseInt(parts[3]) % ROW_HEIGHTS.length;
-                    dimPick = Integer.parseInt(parts[4]) % DIMS.length;
-                } else if (parts[0].equals("panel")) {
-                    spots[Integer.parseInt(parts[1])] = new int[] {Integer.parseInt(parts[2]),
-                            Integer.parseInt(parts[3]), Integer.parseInt(parts[4]), 0};
+                } else if (parts[0].equals("ui")) {
+                    Menu.rowSize = Integer.parseInt(parts[1]) % 3;
+                    Menu.rowCount = Integer.parseInt(parts[2]) % 3;
+                    Menu.dim = Integer.parseInt(parts[3]) % 3;
+                } else if (parts[0].equals("win")) {
+                    Menu.windows.put(parts[1], new int[] {Integer.parseInt(parts[2]), Integer.parseInt(parts[3]),
+                            Integer.parseInt(parts[4]), Integer.parseInt(parts[5])});
                 } else {
                     for (Feature f : features) {
                         if (!f.id.equals(parts[0])) continue;
@@ -739,250 +754,31 @@ public class TalentClient implements ClientModInitializer {
                         f.color = Integer.parseInt(parts[2]);
                         f.choice = Integer.parseInt(parts[3]);
                         f.sound = parts[4].equals("1");
+                        if (parts.length > 6) {
+                            f.bind = Integer.parseInt(parts[5]);
+                            f.fav = parts[6].equals("1");
+                        }
                     }
                 }
             }
         } catch (IOException | RuntimeException e) {
-            System.err.println("Talent's DonutSmp Mod could not load settings: " + e);
+            System.err.println("LostClient could not load settings: " + e);
         }
     }
 
-    private static void save() {
+    static void save() {
         List<String> lines = new ArrayList<>();
-        lines.add("theme " + colorIndex + " " + darkIndex);
-        lines.add("layout " + widthPick + " " + rowsPick + " " + heightPick + " " + dimPick);
-        for (int p = 0; p < PANELS.length; p++) {
-            if (spots[p] != null) lines.add("panel " + p + " " + spots[p][0] + " " + spots[p][1] + " " + spots[p][2]);
-        }
+        lines.add("theme2 " + colorIndex + " " + darkIndex);
+        lines.add("ui " + Menu.rowSize + " " + Menu.rowCount + " " + Menu.dim);
+        Menu.windows.forEach((name, at) -> lines.add("win " + name + " " + at[0] + " " + at[1] + " " + at[2] + " " + at[3]));
         for (Feature f : features) {
-            lines.add(f.id + " " + (f.on ? 1 : 0) + " " + f.color + " " + f.choice + " " + (f.sound ? 1 : 0));
+            lines.add(f.id + " " + (f.on ? 1 : 0) + " " + f.color + " " + f.choice + " " + (f.sound ? 1 : 0)
+                    + " " + f.bind + " " + (f.fav ? 1 : 0));
         }
         try {
             Files.write(saveFile(), lines);
         } catch (IOException e) {
-            System.err.println("Talent's DonutSmp Mod could not save settings: " + e);
-        }
-    }
-
-    // ---------- the menu ----------
-    static class Menu extends Screen {
-        private int dragging = -1;
-        private int grabX;
-        private int grabY;
-        private Feature editing; // settings window is open for this one
-        private int editX;
-        private int editY;
-
-        Menu() {
-            super(Component.literal("Talent's DonutSmp Mod"));
-        }
-
-        private int[] spot(int p) {
-            if (spots[p] == null) {
-                int columns = Math.max(1, Math.min(PANELS.length, (width - 8) / (WIDTHS[widthPick] + 4)));
-                spots[p] = new int[] {6 + (p % columns) * (WIDTHS[widthPick] + 4), 6 + (p / columns) * (24 + ROW_COUNTS[rowsPick] * ROW_HEIGHTS[heightPick]), 0, 0};
-            }
-            spots[p][0] = Math.max(0, Math.min(spots[p][0], width - WIDTHS[widthPick]));
-            spots[p][1] = Math.max(0, Math.min(spots[p][1], height - 16));
-            return spots[p];
-        }
-
-        private static List<Feature> inPanel(int p) {
-            List<Feature> list = new ArrayList<>();
-            for (Feature f : features) {
-                if (f.panel.equals(PANELS[p])) list.add(f);
-            }
-            return list;
-        }
-
-        private static String text(Feature f) {
-            if (f.id.equals("color")) return "Color: " + COLOR_NAMES[colorIndex];
-            if (f.id.equals("back")) return "Back: " + DARK_NAMES[darkIndex];
-            if (f.id.equals("pwidth")) return "Width: " + SIZE_NAMES[widthPick];
-            if (f.id.equals("prows")) return "Rows: " + ROW_COUNTS[rowsPick];
-            if (f.id.equals("pheight")) return "Row Size: " + SIZE_NAMES[heightPick];
-            if (f.id.equals("pdim")) return "Dim: " + DIM_NAMES[dimPick];
-            return Giveaway.label(f.id, f.label);
-        }
-
-        // the feature under the mouse, or null
-        private Feature featureAt(double mx, double my) {
-            for (int p = PANELS.length - 1; p >= 0; p--) {
-                int[] at = spot(p);
-                if (mx < at[0] || mx >= at[0] + WIDTHS[widthPick] || my < at[1]) continue;
-                List<Feature> list = inPanel(p);
-                int rows = at[2] == 1 ? 0 : Math.min(ROW_COUNTS[rowsPick], list.size());
-                if (my >= at[1] + 16 + rows * ROW_HEIGHTS[heightPick]) continue;
-                if (my < at[1] + 16) return null;
-                int index = at[3] + (int) ((my - at[1] - 16) / ROW_HEIGHTS[heightPick]);
-                return index < list.size() ? list.get(index) : null;
-            }
-            return null;
-        }
-
-        private List<String> settingRows() {
-            List<String> rows = new ArrayList<>();
-            rows.add("Color: " + (editing.color == 0 ? "Theme" : COLOR_NAMES[editing.color - 1]));
-            if (editing.limits != null && editing.limits.length > 1) {
-                String name = editing.id.equals("dot") ? "Size: " : "Warn at: ";
-                rows.add(name + editing.limit());
-            }
-            if (editing.test != null) rows.add("Sound: " + (editing.sound ? "On" : "Off"));
-            rows.add(editing.isButton ? "Run" : (editing.on ? "Turn off" : "Turn on"));
-            rows.add("Close");
-            return rows;
-        }
-
-        @Override
-        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            g.fill(0, 0, width, height, DIMS[dimPick]);
-            for (int p = 0; p < PANELS.length; p++) {
-                int[] at = spot(p);
-                List<Feature> list = inPanel(p);
-                int x = at[0];
-                int y = at[1];
-                g.fill(x, y, x + WIDTHS[widthPick], y + 16, accent());
-                g.drawString(font, PANELS[p] + " (" + list.size() + ")", x + 5, y + 4, 0xFF101014, false);
-                if (at[2] == 1) continue;
-                y += 16;
-                for (int i = at[3]; i < list.size() && i < at[3] + ROW_COUNTS[rowsPick]; i++) {
-                    Feature f = list.get(i);
-                    boolean hover = editing == null && mouseX >= x && mouseX < x + WIDTHS[widthPick] && mouseY >= y && mouseY < y + ROW_HEIGHTS[heightPick];
-                    g.fill(x, y, x + WIDTHS[widthPick], y + ROW_HEIGHTS[heightPick], DARKS[darkIndex]);
-                    if (f.on) g.fill(x, y, x + 2, y + ROW_HEIGHTS[heightPick], colorOf(f));
-                    if (hover) g.fill(x, y, x + WIDTHS[widthPick], y + ROW_HEIGHTS[heightPick], 0x30FFFFFF);
-                    g.drawString(font, text(f), x + 5, y + 3, f.on ? colorOf(f) : 0xFFC0C0C8, false);
-                    y += ROW_HEIGHTS[heightPick];
-                }
-                g.fill(x, y, x + WIDTHS[widthPick], y + 2, accent());
-            }
-            g.drawString(font, "Talent's DonutSmp Mod | right click: settings | scroll: more | drag titles", 6, height - 11,
-                    accent(), true);
-
-            if (editing != null) {
-                List<String> rows = settingRows();
-                g.fill(editX - 1, editY - 1, editX + 121, editY + 15 + rows.size() * 14, accent());
-                g.fill(editX, editY, editX + 120, editY + 14 + rows.size() * 14, 0xF8101014);
-                g.drawString(font, editing.label, editX + 5, editY + 3, accent(), false);
-                for (int i = 0; i < rows.size(); i++) {
-                    int y = editY + 14 + i * 14;
-                    if (mouseX >= editX && mouseX < editX + 120 && mouseY >= y && mouseY < y + 14) {
-                        g.fill(editX, y, editX + 120, y + 14, 0x30FFFFFF);
-                    }
-                    g.drawString(font, rows.get(i), editX + 8, y + 3, 0xFFFFFFFF, false);
-                }
-            } else {
-                Feature over = featureAt(mouseX, mouseY);
-                if (over != null) tooltip(g, over.desc, mouseX, mouseY);
-            }
-        }
-
-        private void tooltip(GuiGraphics g, String desc, int mouseX, int mouseY) {
-            List<String> lines = new ArrayList<>();
-            String line = "";
-            for (String word : desc.split(" ")) {
-                String next = line.isEmpty() ? word : line + " " + word;
-                if (font.width(next) > 150 && !line.isEmpty()) {
-                    lines.add(line);
-                    line = word;
-                } else {
-                    line = next;
-                }
-            }
-            lines.add(line);
-            int x = Math.max(0, Math.min(mouseX + 10, width - 160));
-            int y = Math.max(0, Math.min(mouseY + 10, height - lines.size() * 10 - 6));
-            g.fill(x - 1, y - 1, x + 159, y + lines.size() * 10 + 5, accent());
-            g.fill(x, y, x + 158, y + lines.size() * 10 + 4, 0xF8101014);
-            for (int i = 0; i < lines.size(); i++) {
-                g.drawString(font, lines.get(i), x + 4, y + 3 + i * 10, 0xFFFFFFFF, false);
-            }
-        }
-
-        @Override
-        public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-            double mx = event.x();
-            double my = event.y();
-            if (editing != null) {
-                List<String> rows = settingRows();
-                int index = my >= editY + 14 ? (int) ((my - editY - 14) / 14) : -1;
-                if (mx < editX || mx >= editX + 120 || my < editY || index >= rows.size()) {
-                    editing = null;
-                } else if (index >= 0) {
-                    String row = rows.get(index);
-                    if (row.startsWith("Color")) editing.color = (editing.color + 1) % (COLOR_NAMES.length + 1);
-                    else if (row.startsWith("Warn") || row.startsWith("Size")) editing.choice++;
-                    else if (row.startsWith("Sound")) editing.sound = !editing.sound;
-                    else if (row.equals("Close")) editing = null;
-                    else click(editing);
-                    save();
-                }
-                return true;
-            }
-            for (int p = PANELS.length - 1; p >= 0; p--) {
-                int[] at = spot(p);
-                if (mx >= at[0] && mx < at[0] + WIDTHS[widthPick] && my >= at[1] && my < at[1] + 16) {
-                    if (event.button() == 1) {
-                        at[2] = 1 - at[2];
-                        save();
-                    } else {
-                        dragging = p;
-                        grabX = (int) mx - at[0];
-                        grabY = (int) my - at[1];
-                    }
-                    return true;
-                }
-            }
-            Feature f = featureAt(mx, my);
-            if (f != null) {
-                if (event.button() == 1) {
-                    editing = f;
-                    editX = (int) Math.min(mx, width - 122);
-                    editY = (int) Math.max(0, Math.min(my, height - 90));
-                } else {
-                    click(f);
-                }
-                return true;
-            }
-            return super.mouseClicked(event, doubleClick);
-        }
-
-        @Override
-        public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
-            for (int p = PANELS.length - 1; p >= 0; p--) {
-                int[] at = spot(p);
-                if (mx >= at[0] && mx < at[0] + WIDTHS[widthPick] && my >= at[1] && my < at[1] + 16 + ROW_COUNTS[rowsPick] * ROW_HEIGHTS[heightPick]) {
-                    int max = Math.max(0, inPanel(p).size() - ROW_COUNTS[rowsPick]);
-                    at[3] = Math.max(0, Math.min(max, at[3] - (int) Math.signum(scrollY) * 2));
-                    return true;
-                }
-            }
-            return super.mouseScrolled(mx, my, scrollX, scrollY);
-        }
-
-        @Override
-        public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-            if (dragging >= 0) {
-                spots[dragging][0] = (int) event.x() - grabX;
-                spots[dragging][1] = (int) event.y() - grabY;
-                return true;
-            }
-            return super.mouseDragged(event, dragX, dragY);
-        }
-
-        @Override
-        public boolean mouseReleased(MouseButtonEvent event) {
-            if (dragging >= 0) {
-                dragging = -1;
-                save();
-                return true;
-            }
-            return super.mouseReleased(event);
-        }
-
-        @Override
-        public boolean isPauseScreen() {
-            return false;
+            System.err.println("LostClient could not save settings: " + e);
         }
     }
 }

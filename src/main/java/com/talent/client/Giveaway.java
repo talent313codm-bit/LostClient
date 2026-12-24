@@ -97,6 +97,10 @@ final class Giveaway {
     private Giveaway() {
     }
 
+    static String statusLine() {
+        return status;
+    }
+
     // ---------- menu buttons ----------
     static void addButtons() {
         TalentClient.button("Giveaway", "yt_key", "1. Paste API Key",
