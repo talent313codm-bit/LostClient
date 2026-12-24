@@ -7,10 +7,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Random;
-import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -82,18 +79,12 @@ public class TalentClient implements ClientModInitializer {
     private static final int[] DARKS = {0x70101014, 0xC0101014, 0xF0101014};
     private static final Pattern PAID = Pattern.compile(
             "^([A-Za-z0-9_.]{1,17}) paid you \\$ ?([0-9][0-9.,]*[KMBT]?)\\.?$", Pattern.CASE_INSENSITIVE);
-    // fallback when the name is not in the player list: the word right before !join
-    private static final Pattern NAME_BEFORE_JOIN = Pattern.compile(
-            "([A-Za-z0-9_.]{3,17})[^A-Za-z0-9_!]*!join", Pattern.CASE_INSENSITIVE);
-
     private static final List<Feature> features = new ArrayList<>();
-    private static final Set<String> entries = new LinkedHashSet<>();
     private static final List<Long> clicks = new ArrayList<>();
     private static final int[][] spots = new int[PANELS.length][]; // x, y, folded, scroll
     private static final long started = System.currentTimeMillis();
     private static int colorIndex = 1;
     private static int darkIndex = 1;
-    private static String winner = "";
     // menu layout choices you can change in the Style panel
     private static final int[] WIDTHS = {100, 120, 84};
     private static final int[] ROW_COUNTS = {8, 12, 16, 5};
@@ -156,7 +147,7 @@ public class TalentClient implements ClientModInitializer {
         if (id.equals("dot")) f.limits = new int[] {1, 2, 3};
     }
 
-    private static void button(String panel, String id, String label, String desc) {
+    static void button(String panel, String id, String label, String desc) {
         add(panel, id, label, desc).isButton = true;
     }
 
@@ -327,10 +318,7 @@ public class TalentClient implements ClientModInitializer {
         moneyInfo("bigpay", "Biggest Payment", "Your biggest payment this session.", mc -> "Biggest $" + money(biggest));
         moneyInfo("lastpay", "Last Payer", "Who paid you last.", mc -> lastPayer.isEmpty() ? null : "Last from " + lastPayer);
         moneyInfo("rate", "Money Per Hour", "Earnings per hour this session.", mc -> "Per hour $" + money(earned * 3600000.0 / Math.max(60000, System.currentTimeMillis() - started)));
-        toggle("Giveaway", "collect", "Collect Entries", "Players who type !join in chat are entered.");
-        button("Giveaway", "draw", "Draw Winner", "Picks one entry at random.");
-        button("Giveaway", "paywin", "Pay Winner", "Types /pay winner. You add the amount and press Enter.");
-        button("Giveaway", "clear", "Clear Entries", "Empties the list for a new giveaway.");
+        Giveaway.addButtons();
         button("Style", "color", "Color", "Changes the theme color.");
         button("Style", "back", "Background", "Changes how see-through boxes are.");
         toggle("Style", "shadow", "Text Shadow", "Adds a shadow behind text.");
@@ -356,6 +344,7 @@ public class TalentClient implements ClientModInitializer {
     public void onInitializeClient() {
         register();
         load();
+        Giveaway.load();
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("talentclient", "main"));
         KeyMapping menuKey = KeyBindingHelper.registerKeyBinding(
@@ -370,6 +359,7 @@ public class TalentClient implements ClientModInitializer {
             attackWasDown = down;
             clicks.removeIf(time -> System.currentTimeMillis() - time > 1000);
             if (mc.player == null || mc.level == null) return;
+            Giveaway.tick();
 
             double dx = mc.player.getX() - lastX;
             double dz = mc.player.getZ() - lastZ;
@@ -391,9 +381,6 @@ public class TalentClient implements ClientModInitializer {
             }
         });
 
-        ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, time) ->
-                enter(message.getString(), sender == null ? null : sender.name()));
-
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
             if (overlay) return;
             String line = message.getString().replaceAll("\u00a7.", "").trim();
@@ -406,8 +393,6 @@ public class TalentClient implements ClientModInitializer {
                 lastPayer = match.group(1);
                 popup = "+$" + match.group(2) + " from " + lastPayer;
                 popupTime = System.currentTimeMillis();
-            } else {
-                enter(line, null);
             }
         });
 
@@ -426,37 +411,6 @@ public class TalentClient implements ClientModInitializer {
         HudElementRegistry.replaceElement(element, original -> (graphics, delta) -> {
             if (!on(id)) original.render(graphics, delta);
         });
-    }
-
-    // ---------- giveaway ----------
-    private static void enter(String raw, String sender) {
-        if (!on("collect")) return;
-        String line = raw.replaceAll("\u00a7.", "");
-        int join = line.toLowerCase().indexOf("!join");
-        Minecraft mc = Minecraft.getInstance();
-        if (join < 0 || mc.player == null) return;
-
-        String name = sender;
-        if (name == null && mc.getConnection() != null) {
-            // find which online player's name appears first before !join
-            String before = " " + line.substring(0, join) + " ";
-            int best = Integer.MAX_VALUE;
-            for (PlayerInfo info : mc.getConnection().getOnlinePlayers()) {
-                String candidate = info.getProfile().name();
-                if (candidate.length() < 3) continue;
-                Matcher found = Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(candidate)
-                        + "(?![A-Za-z0-9_])").matcher(before);
-                if (found.find() && found.start() < best) {
-                    best = found.start();
-                    name = candidate;
-                }
-            }
-        }
-        if (name == null) {
-            Matcher match = NAME_BEFORE_JOIN.matcher(line);
-            if (match.find()) name = match.group(1);
-        }
-        if (name != null && !name.equalsIgnoreCase(mc.player.getName().getString())) entries.add(name);
     }
 
     // ---------- helpers used by the features ----------
@@ -578,14 +532,6 @@ public class TalentClient implements ClientModInitializer {
                 colors.add(color);
             }
         }
-        if (on("collect")) {
-            lines.add("Giveaway: type !join (" + entries.size() + " in)");
-            colors.add(accent());
-        }
-        if (!winner.isEmpty()) {
-            lines.add("Winner: " + winner);
-            colors.add(accent());
-        }
         int column = 4;
         int widest = 0;
         int y = 4;
@@ -666,6 +612,8 @@ public class TalentClient implements ClientModInitializer {
             }
         }
 
+        Giveaway.draw(g);
+
         if (on("popups") && System.currentTimeMillis() - popupTime < 8000) {
             box(g, popup, (g.guiWidth() - mc.font.width(popup)) / 2 - 3, 20, 0xFF55FF55);
         }
@@ -685,20 +633,6 @@ public class TalentClient implements ClientModInitializer {
         }
         if (f.isButton) {
             switch (f.id) {
-                case "draw" -> {
-                    if (!entries.isEmpty()) {
-                        List<String> names = new ArrayList<>(entries);
-                        winner = names.get(new Random().nextInt(names.size()));
-                        entries.remove(winner);
-                    }
-                }
-                case "paywin" -> {
-                    if (!winner.isEmpty()) mc.setScreen(new ChatScreen("/pay " + winner + " ", false));
-                }
-                case "clear" -> {
-                    entries.clear();
-                    winner = "";
-                }
                 case "color" -> colorIndex = (colorIndex + 1) % COLOR_NAMES.length;
                 case "back" -> darkIndex = (darkIndex + 1) % DARKS.length;
                 case "reset" -> java.util.Arrays.fill(spots, null);
@@ -732,7 +666,7 @@ public class TalentClient implements ClientModInitializer {
                         }
                     }
                 }
-                default -> { }
+                default -> Giveaway.click(f.id);
             }
         } else {
             f.on = !f.on;
@@ -868,7 +802,7 @@ public class TalentClient implements ClientModInitializer {
             if (f.id.equals("prows")) return "Rows: " + ROW_COUNTS[rowsPick];
             if (f.id.equals("pheight")) return "Row Size: " + SIZE_NAMES[heightPick];
             if (f.id.equals("pdim")) return "Dim: " + DIM_NAMES[dimPick];
-            return f.label;
+            return Giveaway.label(f.id, f.label);
         }
 
         // the feature under the mouse, or null
