@@ -1,6 +1,10 @@
 package com.talent.client;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -19,6 +23,9 @@ import java.util.Map;
 import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -91,8 +98,21 @@ final class Giveaway {
     private static boolean waiting;
     private static int limitPick;
     private static int payIndex;
+    private static int minutes = 1;      // join timer, 1 to 6
+    private static long joinEnds;
     private static String shownStatus = "";
     private static long statusSince;
+
+    private static final int[] SLICES = {0xFF8B5CF6, 0xFFEC4899, 0xFFF59E0B, 0xFF10B981, 0xFF3B82F6, 0xFFEF4444};
+    private static final long SPIN = 6000;
+    private static final List<String> wheel = new ArrayList<>();
+    private static String twitchName = "";
+    private static volatile Socket twitch;
+    private static boolean test;
+    private static long revealAt;
+    private static long playStart;
+    private static double wheelEnd;
+    private static int lastTick;
 
     private Giveaway() {
     }
@@ -103,6 +123,9 @@ final class Giveaway {
 
     // ---------- menu buttons ----------
     static void addButtons() {
+        TalentClient.button("Giveaway", "tw_name", "Paste Twitch Name",
+                "Copy your Twitch username, then click. No key needed.");
+        TalentClient.button("Giveaway", "tw_connect", "Connect Twitch", "Reads your Twitch chat. Click again to stop.");
         TalentClient.button("Giveaway", "yt_key", "1. Paste API Key",
                 "Copy your YouTube API key, then click. Never show it on stream.");
         TalentClient.button("Giveaway", "yt_link", "2. Paste Live Link",
@@ -112,7 +135,12 @@ final class Giveaway {
             TalentClient.button("Giveaway", "g_" + g.name(), g.label,
                     g.desc + " Click to open joining: !join username");
         }
-        TalentClient.button("Giveaway", "g_start", "Start Game", "Closes joining and starts the game.");
+        TalentClient.button("Giveaway", "g_timer", "Timer",
+                "How long people can join: 1 to 6 minutes. Set it before opening a game.");
+        TalentClient.button("Giveaway", "g_start", "Close Entries Now", "Stops the timer early and starts the game.");
+        TalentClient.button("Giveaway", "g_test", "Add Test Players",
+                "Adds 20 fake players so you can try a game. Open a game first.");
+        TalentClient.button("Giveaway", "g_reroll", "Reroll Winner", "Picks someone else if the winner is gone.");
         TalentClient.button("Giveaway", "g_pay", "Pay Winner", "Types /pay winner. You add the amount.");
         TalentClient.button("Giveaway", "g_limit", "Max Players", "Change the player limit.");
         TalentClient.button("Giveaway", "g_cancel", "Stop / Clear", "Ends the game and clears the screen.");
@@ -120,6 +148,9 @@ final class Giveaway {
 
     static String label(String id, String fallback) {
         if (id.equals("g_limit")) return "Max Players: " + LIMITS[limitPick];
+        if (id.equals("g_timer")) return "Timer: " + minutes + " min";
+        if (id.equals("tw_name")) return twitchName.isEmpty() ? fallback : "Twitch: " + twitchName;
+        if (id.equals("tw_connect")) return twitch == null ? fallback : "Disconnect Twitch";
         if (id.equals("yt_key")) return apiKey.isEmpty() ? fallback : "API Key: saved";
         if (id.equals("yt_link")) return videoId.isEmpty() ? fallback : "Live Link: saved";
         if (id.equals("yt_connect")) return chatId.isEmpty() ? fallback : "YouTube: linked";
@@ -129,6 +160,27 @@ final class Giveaway {
     static void click(String id) {
         Minecraft mc = Minecraft.getInstance();
         switch (id) {
+            case "tw_name" -> {
+                String text = mc.keyboardHandler.getClipboard().trim().toLowerCase();
+                if (text.matches("[a-z0-9_]{3,25}")) {
+                    closeTwitch();
+                    twitchName = text;
+                    status = "Twitch name saved.";
+                    save();
+                } else {
+                    status = "Copy just your Twitch username first.";
+                }
+            }
+            case "tw_connect" -> {
+                if (twitch != null) {
+                    closeTwitch();
+                    status = "Twitch disconnected.";
+                } else {
+                    connectTwitch();
+                }
+            }
+            case "g_test" -> addTestPlayers();
+            case "g_reroll" -> reroll();
             case "yt_key" -> {
                 String text = mc.keyboardHandler.getClipboard().trim();
                 if (text.length() < 30 || text.contains(" ")) {
@@ -152,10 +204,16 @@ final class Giveaway {
                 }
             }
             case "yt_connect" -> connect();
+            case "g_timer" -> {
+                minutes = minutes % 6 + 1;
+                save();
+            }
             case "g_start" -> start();
             case "g_limit" -> limitPick = (limitPick + 1) % LIMITS.length;
             case "g_pay" -> {
-                if (!winners.isEmpty()) {
+                if (test) {
+                    status = "That was a test. Nobody to pay.";
+                } else if (!winners.isEmpty()) {
                     String name = winners.get(payIndex++ % winners.size());
                     mc.setScreen(new ChatScreen("/pay " + name + " ", false));
                 }
@@ -179,16 +237,20 @@ final class Giveaway {
         question = "";
         answer = "";
         payIndex = 0;
+        test = false;
+        revealAt = 0;
+        wheel.clear();
     }
 
     private static void open(Game chosen) {
-        if (chatId.isEmpty()) {
-            status = "Link YouTube first (steps 1, 2, 3).";
+        if (chatId.isEmpty() && twitch == null) {
+            status = "Connect Twitch or YouTube first.";
             return;
         }
         reset();
         game = chosen;
         stage = Stage.JOINING;
+        joinEnds = System.currentTimeMillis() + minutes * 60_000L;
         listenFrom = Instant.now();
         pageToken = "";
         nextPoll = 0;
@@ -204,7 +266,8 @@ final class Giveaway {
         alive.addAll(players.keySet());
         stage = Stage.PLAYING;
         listenFrom = Instant.now();
-        roundEnds = System.currentTimeMillis() + 60000;
+        playStart = System.currentTimeMillis();
+        roundEnds = playStart + 60000;
         switch (game) {
             case RAFFLE -> drawRandom(1);
             case FIVE -> drawRandom(5);
@@ -249,12 +312,14 @@ final class Giveaway {
         Collections.shuffle(pool, RANDOM);
         for (int i = 0; i < Math.min(howMany, pool.size()); i++) winners.add(players.get(pool.get(i)));
         stage = Stage.DONE;
+        spin();
     }
 
     private static void finish(String id) {
         if (id != null) winners.add(players.get(id));
         else status = "Nobody won this time.";
         stage = Stage.DONE;
+        spin();
     }
 
     private static void dice() {
@@ -274,9 +339,20 @@ final class Giveaway {
     // ---------- runs every game tick ----------
     static void tick() {
         long now = System.currentTimeMillis();
+        // time is up: close entries and play the game
+        if (stage == Stage.JOINING && now >= joinEnds) {
+            if (players.isEmpty()) {
+                stage = Stage.IDLE;
+                status = "Time is up. Nobody joined.";
+            } else {
+                start();
+            }
+        }
         boolean needsChat = stage == Stage.JOINING || (stage == Stage.PLAYING && game != Game.ELIMINATE);
+        spinSound(now);
         // only read chat while a game needs it, to save your daily YouTube quota
-        if (needsChat && !waiting && now >= nextPoll) poll();
+        if (needsChat && !chatId.isEmpty() && !waiting && now >= nextPoll) poll();
+        if (test && stage == Stage.PLAYING && picks.isEmpty() && now - playStart > 3000) testAnswers();
         if (stage != Stage.PLAYING || now < roundEnds) return;
 
         switch (game) {
@@ -346,7 +422,7 @@ final class Giveaway {
     private static void message(String channel, String text) {
         if (stage == Stage.JOINING) {
             Matcher match = JOIN.matcher(text);
-            if (!match.matches() || players.size() >= LIMITS[limitPick] || players.containsKey(channel)) return;
+            if (test || !match.matches() || players.size() >= LIMITS[limitPick] || players.containsKey(channel)) return;
             String name = match.group(1);
             for (String taken : players.values()) {
                 if (taken.equalsIgnoreCase(name)) return;
@@ -464,6 +540,8 @@ final class Giveaway {
         if (stage != Stage.IDLE) lines.add(game.label.toUpperCase());
         if (stage == Stage.JOINING) {
             lines.add("Type  !join YourMinecraftName");
+            long left = Math.max(0, (joinEnds - System.currentTimeMillis() + 999) / 1000);
+            lines.add(String.format("Entries close in %d:%02d", left / 60, left % 60));
             lines.add(players.size() + " / " + LIMITS[limitPick] + " players");
         }
         if (stage != Stage.IDLE && !question.isEmpty()) lines.add(question);
@@ -475,6 +553,12 @@ final class Giveaway {
         if (lines.isEmpty()) return;
 
         Minecraft mc = Minecraft.getInstance();
+        long since = System.currentTimeMillis() - revealAt;
+        // while the wheel spins, hide the winner so it stays a surprise
+        if (stage == Stage.DONE && !wheel.isEmpty() && since < SPIN + 6000) {
+            drawWheel(g, mc, since);
+            return;
+        }
         int width = 0;
         for (String line : lines) width = Math.max(width, mc.font.width(line));
         int left = (g.guiWidth() - width) / 2 - 8;
@@ -482,6 +566,214 @@ final class Giveaway {
         for (int i = 0; i < lines.size(); i++) {
             g.drawString(mc.font, lines.get(i), (g.guiWidth() - mc.font.width(lines.get(i))) / 2, 40 + i * 11,
                     i == 0 ? 0xFF6FC3FF : 0xFFFFFFFF, true);
+        }
+    }
+
+    // ---------- the prize wheel ----------
+    private static void spin() {
+        wheel.clear();
+        if (winners.isEmpty()) return;
+        String winner = winners.get(0);
+        List<String> others = new ArrayList<>(players.values());
+        others.remove(winner);
+        Collections.shuffle(others, RANDOM);
+        wheel.addAll(others.subList(0, Math.min(11, others.size())));
+        int spot = RANDOM.nextInt(wheel.size() + 1);
+        wheel.add(spot, winner);
+        double slice = Math.PI * 2 / wheel.size();
+        // six full turns, then stop with the winner under the pointer
+        wheelEnd = Math.PI * 2 * 6 - (spot + 0.2 + RANDOM.nextDouble() * 0.6) * slice;
+        revealAt = System.currentTimeMillis();
+        lastTick = 0;
+    }
+
+    private static double turned(long since) {
+        double left = 1 - Math.min(1.0, since / (double) SPIN);
+        return wheelEnd * (1 - left * left * left);
+    }
+
+    // which slice sits under the pointer at the top
+    private static int pointed(double turn) {
+        double at = (Math.PI * 2 - turn % (Math.PI * 2)) % (Math.PI * 2);
+        return (int) (at / (Math.PI * 2 / wheel.size())) % wheel.size();
+    }
+
+    private static void spinSound(long now) {
+        Minecraft mc = Minecraft.getInstance();
+        if (wheel.isEmpty() || now - revealAt > SPIN || mc.player == null) return;
+        int passed = (int) (turned(now - revealAt) / (Math.PI * 2 / wheel.size()));
+        if (passed != lastTick) {
+            lastTick = passed;
+            mc.player.playSound(net.minecraft.sounds.SoundEvents.NOTE_BLOCK_HAT.value(), 0.6f, 1.5f);
+        }
+    }
+
+    private static void drawWheel(GuiGraphics g, Minecraft mc, long since) {
+        double turn = turned(since);
+        int r = Math.max(36, Math.min(80, g.guiHeight() / 4));
+        int cx = g.guiWidth() / 2;
+        int cy = g.guiHeight() / 2 - 10;
+        double slice = Math.PI * 2 / wheel.size();
+        for (int dy = -r - 3; dy <= r + 3; dy++) {
+            int half = (int) Math.sqrt((r + 3) * (r + 3) - dy * dy);
+            int start = -half;
+            int current = 0;
+            for (int dx = -half; dx <= half + 1; dx++) {
+                int color = 0;
+                if (dx <= half) {
+                    if (dx * dx + dy * dy > r * r) {
+                        color = 0xFFFFE8A0;
+                    } else {
+                        double angle = Math.atan2(dx, -dy) - turn;
+                        angle = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                        int index = (int) (angle / slice) % wheel.size();
+                        // the last slice never matches the first one's colour
+                        int shade = index == wheel.size() - 1 && index % SLICES.length == 0 ? 2 : index % SLICES.length;
+                        color = SLICES[shade];
+                    }
+                }
+                if (color != current) {
+                    if (current != 0) g.fill(cx + start, cy + dy, cx + dx, cy + dy + 1, current);
+                    start = dx;
+                    current = color;
+                }
+            }
+        }
+        g.fill(cx - 8, cy - 8, cx + 8, cy + 8, 0xFF140E22);
+        Logo.small(g, cx - 8, cy - 8);
+        for (int i = 0; i < 9; i++) g.fill(cx - 8 + i, cy - r - 10 + i, cx + 9 - i, cy - r - 9 + i, 0xFFFFFFFF);
+
+        String name = wheel.get(pointed(turn));
+        boolean landed = since >= SPIN;
+        String text = landed ? "WINNER: " + String.join(", ", winners) + (test ? "  (test)" : "") : name;
+        int w = mc.font.width(text) + 16;
+        int y = cy + r + 10;
+        g.fill(cx - w / 2, y, cx + w / 2, y + 17, 0xF0140E22);
+        g.drawString(mc.font, text, cx - mc.font.width(text) / 2, y + 5, landed ? 0xFFFFD36E : 0xFFFFFFFF, true);
+        if (!landed) return;
+        // confetti
+        double t = (since - SPIN) / 1000.0;
+        for (int i = 0; i < 120; i++) {
+            int x = (int) ((i * 131 % Math.max(1, g.guiWidth())) + Math.sin(t * 3 + i) * 8);
+            int fall = (int) (t * (35 + i * 17 % 50) - i * 29 % 90);
+            if (fall > 0 && fall < g.guiHeight()) g.fill(x, fall, x + 3, fall + 4, SLICES[i % SLICES.length]);
+        }
+    }
+
+    // ---------- test players and rerolls ----------
+    private static void addTestPlayers() {
+        if (stage != Stage.JOINING) {
+            status = "Open a game first.";
+            return;
+        }
+        if (!players.isEmpty() && !test) {
+            status = "Real players joined. No test players.";
+            return;
+        }
+        test = true;
+        for (int i = 1; i <= 20; i++) players.put("test" + i, "TestPlayer" + i);
+    }
+
+    private static void testAnswers() {
+        if (game == Game.MATH || game == Game.SCRAMBLE || game == Game.TYPE || game == Game.TRIVIA) {
+            finish(alive.get(RANDOM.nextInt(alive.size())));
+            return;
+        }
+        for (String id : alive) {
+            String pick = switch (game) {
+                case COIN -> RANDOM.nextBoolean() ? "h" : "t";
+                case COLORS -> new String[] {"red", "blue", "green"}[RANDOM.nextInt(3)];
+                case GUESS -> String.valueOf(1 + RANDOM.nextInt(1000));
+                case LOWEST -> String.valueOf(1 + RANDOM.nextInt(100));
+                default -> "";
+            };
+            picks.put(id, pick);
+        }
+    }
+
+    private static void reroll() {
+        if (stage != Stage.DONE || winners.isEmpty()) {
+            status = "Finish a game first.";
+            return;
+        }
+        List<String> pool = new ArrayList<>(players.values());
+        pool.removeAll(winners);
+        if (pool.isEmpty()) {
+            status = "Nobody else to pick.";
+            return;
+        }
+        winners.set(0, pool.get(RANDOM.nextInt(pool.size())));
+        payIndex = 0;
+        spin();
+    }
+
+    // ---------- Twitch chat (read only, no key or password) ----------
+    private static void connectTwitch() {
+        if (twitchName.isEmpty()) {
+            status = "Paste your Twitch name first.";
+            return;
+        }
+        String channel = twitchName;
+        status = "Connecting to Twitch...";
+        Socket socket = new Socket();
+        twitch = socket;
+        Thread reader = new Thread(() -> readTwitch(socket, channel), "lostclient-twitch");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private static void readTwitch(Socket socket, String channel) {
+        Minecraft mc = Minecraft.getInstance();
+        String host = "irc.chat.twitch.tv";
+        try (socket) {
+            socket.connect(new java.net.InetSocketAddress(host, 6697), 10000);
+            SSLSocket secure = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(socket, host, 6697, true);
+            SSLParameters checks = secure.getSSLParameters();
+            checks.setEndpointIdentificationAlgorithm("HTTPS"); // make sure it really is Twitch
+            secure.setSSLParameters(checks);
+            OutputStream out = secure.getOutputStream();
+            // "justinfan" names are Twitch's anonymous read-only logins
+            out.write(("NICK justinfan" + (10000 + RANDOM.nextInt(80000)) + "\r\nJOIN #" + channel + "\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            BufferedReader in = new BufferedReader(new InputStreamReader(secure.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.startsWith("PING")) {
+                    out.write("PONG :tmi.twitch.tv\r\n".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    continue;
+                }
+                if (line.contains(" 366 ")) mc.execute(() -> status = "Reading Twitch chat: " + channel);
+                int bang = line.indexOf('!');
+                int mark = line.indexOf(" PRIVMSG #");
+                if (!line.startsWith(":") || bang < 0 || mark < 0) continue;
+                int colon = line.indexOf(" :", mark);
+                if (colon < 0) continue;
+                String user = "tw:" + line.substring(1, bang);
+                String text = line.substring(colon + 2).trim();
+                mc.execute(() -> message(user, text));
+            }
+        } catch (IOException e) {
+            // closing the socket ends the loop this way too
+        }
+        mc.execute(() -> {
+            if (twitch == socket) {
+                twitch = null;
+                status = "Twitch connection lost. Connect again.";
+            }
+        });
+    }
+
+    private static void closeTwitch() {
+        Socket socket = twitch;
+        twitch = null;
+        if (socket == null) return;
+        try {
+            socket.close();
+        } catch (IOException e) {
+            status = "Could not close Twitch.";
         }
     }
 
@@ -496,6 +788,8 @@ final class Giveaway {
             List<String> lines = Files.readAllLines(file());
             if (lines.size() > 0) apiKey = lines.get(0);
             if (lines.size() > 1) videoId = lines.get(1);
+            if (lines.size() > 2) twitchName = lines.get(2);
+            if (lines.size() > 3 && lines.get(3).matches("[1-6]")) minutes = Integer.parseInt(lines.get(3));
         } catch (IOException e) {
             status = "Could not load YouTube settings.";
         }
@@ -503,7 +797,7 @@ final class Giveaway {
 
     private static void save() {
         try {
-            Files.write(file(), List.of(apiKey, videoId));
+            Files.write(file(), List.of(apiKey, videoId, twitchName, String.valueOf(minutes)));
         } catch (IOException e) {
             status = "Could not save YouTube settings.";
         }

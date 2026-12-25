@@ -2,9 +2,11 @@ package com.talent.client;
 
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.talent.client.TalentClient.Feature;
 import net.minecraft.client.gui.GuiGraphics;
@@ -18,186 +20,80 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
 
-/** Click GUI: a category list, one draggable window per category, and settings that open under each row. */
+/** One window: search on top, categories on the left, cards in the middle, your player on the right. */
 final class Menu extends Screen {
-    private static final int W = 116;
-    private static final int HEAD = 20;
-    private static final int[] ROW_SIZES = {16, 19, 14};
-    private static final int[] ROW_COUNTS = {10, 14, 7};
+    private static final int[] CARD_HEIGHTS = {36, 46, 26};
     private static final int[] DIMS = {0x40000000, 0xA0000000, 0x00000000};
+    private static final String[] TABS = {"Favorites", "Giveaway", "Style"};
 
-    // window name -> x, y, open, folded
-    static final Map<String, int[]> windows = new LinkedHashMap<>();
     static int rowSize;
-    static int rowCount;
     static int dim;
 
-    private static final Map<String, Integer> scrolls = new LinkedHashMap<>();
+    private static String tab = "Giveaway";
     private static String query = "";
+    private static final Set<String> folded = new HashSet<>();
 
-    private record Row(Feature f, String setting) { }
+    // something on screen that can be clicked
+    private record Spot(int x, int y, int w, int h, Feature f, String section) { }
 
+    private final List<Spot> spots = new ArrayList<>();
     private EditBox search;
-    private Feature expanded;
     private Feature binding;
-    private String dragging;
-    private int grabX;
-    private int grabY;
-    private final Map<String, Long> appeared = new LinkedHashMap<>();
+    private int scroll;
+    private int maxScroll;
+
+    // the layout, worked out from the screen size
+    private int left;
+    private int top;
+    private int wide;
+    private int tall;
+    private int sideW;
+    private int playerW;
+    private Feature detail;          // the full page for one feature
+    private long lastFrame = System.currentTimeMillis();
+    private long openedAt = System.currentTimeMillis();
+    private long changedAt = System.currentTimeMillis();
+    private float shownScroll;
+    private float pillY = -1;
+    private float ease;              // how far to move things this frame
+    private final Map<Feature, Float> hovers = new HashMap<>();
 
     Menu() {
-        super(Component.literal("Owl V1"));
+        super(Component.literal("Lost Client"));
     }
 
-    static void resetLayout() {
-        windows.clear();
-        scrolls.clear();
+    private void layout() {
+        wide = Math.min(width - 8, 540);
+        tall = Math.min(height - 8, 320);
+        left = (width - wide) / 2;
+        top = (height - tall) / 2;
+        sideW = wide >= 380 ? 92 : 76;
+        playerW = wide >= 400 ? 92 : 0;
     }
 
-    static void closeAll() {
-        for (Map.Entry<String, int[]> entry : windows.entrySet()) {
-            if (!entry.getKey().equals("Main") && !entry.getKey().equals("Style")) entry.getValue()[2] = 0;
-        }
-    }
-
-    private static List<String> names() {
-        List<String> names = new ArrayList<>();
-        names.add("Favorites");
-        names.addAll(List.of(TalentClient.PANELS));
-        names.add("Player");
-        return names;
+    private int barWidth() {
+        return wide - (playerW > 0 ? playerW + 6 : 0);
     }
 
     private static ItemStack icon(String name) {
         return new ItemStack(switch (name) {
-            case "Favorites" -> Items.NETHER_STAR;
             case "HUD" -> Items.COMPASS;
             case "PvP" -> Items.END_CRYSTAL;
             case "Alerts" -> Items.BELL;
-            case "Commands" -> Items.WRITABLE_BOOK;
-            case "Visual" -> Items.SPYGLASS;
             case "Boost" -> Items.FIREWORK_ROCKET;
             case "Money" -> Items.EMERALD;
             case "Giveaway" -> Items.CAKE;
             case "Style" -> Items.BRUSH;
-            case "Player" -> Items.ARMOR_STAND;
-            default -> Items.ENDER_PEARL;
+            default -> Items.NETHER_STAR;
         });
-    }
-
-    private int[] window(String name) {
-        int[] at = windows.get(name);
-        if (at == null) {
-            if (name.equals("Main")) {
-                at = new int[] {6, 30, 1, 0};
-            } else if (name.equals("Player")) {
-                at = new int[] {width - 102, 30, width >= 470 ? 1 : 0, 0};
-            } else if (name.equals("Search")) {
-                at = new int[] {width / 2 - W / 2, 30, 1, 0};
-            } else {
-                int column = name.equals("Giveaway") ? 2 : 1;
-                boolean start = name.equals("Favorites") || name.equals("Giveaway");
-                at = new int[] {6 + column * (W + 6), 30, start ? 1 : 0, 0};
-            }
-            windows.put(name, at);
-        }
-        at[0] = Math.max(0, Math.min(at[0], width - 40));
-        at[1] = Math.max(0, Math.min(at[1], height - HEAD));
-        return at;
-    }
-
-    // windows on screen, back to front
-    private List<String> visible() {
-        window("Main");
-        for (String name : names()) window(name);
-        if (!query.isEmpty()) return List.of("Search");
-        List<String> shown = new ArrayList<>();
-        for (Map.Entry<String, int[]> entry : windows.entrySet()) {
-            if (entry.getValue()[2] == 1 && !entry.getKey().equals("Search")) shown.add(entry.getKey());
-        }
-        return shown;
-    }
-
-    private void toFront(String name) {
-        int[] at = windows.remove(name);
-        if (at != null) windows.put(name, at);
-    }
-
-    private void open(String name) {
-        int[] at = window(name);
-        appeared.remove(name);
-        at[2] = 1 - at[2];
-        if (at[2] == 0) return;
-        // put a newly opened window in the first free column
-        for (int x = 6 + W + 6; x + W <= width; x += W + 6) {
-            boolean free = true;
-            for (Map.Entry<String, int[]> other : windows.entrySet()) {
-                int[] o = other.getValue();
-                if (!other.getKey().equals(name) && o[2] == 1 && Math.abs(o[0] - x) < W && o[1] < 60) free = false;
-            }
-            if (free) {
-                at[0] = x;
-                at[1] = 30;
-                break;
-            }
-        }
-        toFront(name);
-    }
-
-    private List<Feature> modules(String name) {
-        List<Feature> list = new ArrayList<>();
-        String find = query.toLowerCase();
-        for (Feature f : TalentClient.features) {
-            boolean match = switch (name) {
-                case "Favorites" -> f.fav;
-                case "Search" -> (text(f) + " " + f.desc + " " + f.panel).toLowerCase().contains(find);
-                default -> f.panel.equals(name);
-            };
-            if (match) list.add(f);
-        }
-        return list;
-    }
-
-    private List<Row> rows(String name) {
-        List<Row> rows = new ArrayList<>();
-        for (Feature f : modules(name)) {
-            rows.add(new Row(f, null));
-            if (f != expanded) continue;
-            rows.add(new Row(f, "bind"));
-            rows.add(new Row(f, "fav"));
-            rows.add(new Row(f, "color"));
-            if (f.limits != null && f.limits.length > 1) rows.add(new Row(f, "limit"));
-            if (f.test != null) rows.add(new Row(f, "sound"));
-        }
-        return rows;
-    }
-
-    private int bodyRows(String name, int size) {
-        int[] at = window(name);
-        int fit = Math.max(1, (height - at[1] - HEAD - 16) / ROW_SIZES[rowSize]);
-        return Math.min(size, Math.min(ROW_COUNTS[rowCount], fit));
-    }
-
-    private int bodyHeight(String name) {
-        int[] at = window(name);
-        if (at[3] == 1) return 0;
-        if (name.equals("Player")) return 150;
-        if (name.equals("Main")) return names().size() * ROW_SIZES[rowSize] + 3 + (bannerFits(at[1]) ? 38 : 0);
-        int shown = bodyRows(name, rows(name).size());
-        int footer = name.equals("Giveaway") && !Giveaway.statusLine().isEmpty() ? 12 : 0;
-        return Math.max(1, shown) * ROW_SIZES[rowSize] + 3 + footer;
-    }
-
-    private int widthOf(String name) {
-        return name.equals("Player") ? 96 : W;
     }
 
     private static String text(Feature f) {
         return switch (f.id) {
             case "color" -> "Color: " + TalentClient.COLOR_NAMES[TalentClient.colorIndex];
             case "back" -> "Back: " + TalentClient.DARK_NAMES[TalentClient.darkIndex];
-            case "pheight" -> "Row Size: " + new String[] {"Normal", "Big", "Small"}[rowSize];
-            case "prows" -> "Window Rows: " + ROW_COUNTS[rowCount];
+            case "pheight" -> "Card Size: " + new String[] {"Normal", "Big", "Small"}[rowSize];
+            case "sky" -> "Sky: " + Sky.NAMES[Sky.pick];
             case "pdim" -> "Dim: " + new String[] {"Soft", "Dark", "Off"}[dim];
             default -> Giveaway.label(f.id, f.label);
         };
@@ -211,12 +107,16 @@ final class Menu extends Screen {
     }
 
     // ---------- drawing ----------
+    // a rounded shape; small things get small corners, panels get big soft ones
     private static void round(GuiGraphics g, int x, int y, int w, int h, int color) {
-        g.fill(x + 3, y, x + w - 3, y + 1, color);
-        g.fill(x + 1, y + 1, x + w - 1, y + 3, color);
-        g.fill(x, y + 3, x + w, y + h - 3, color);
-        g.fill(x + 1, y + h - 3, x + w - 1, y + h - 1, color);
-        g.fill(x + 3, y + h - 1, x + w - 3, y + h, color);
+        int r = Math.max(0, Math.min(9, Math.min(w, h) / 2));
+        for (int i = 0; i < r; i++) {
+            double up = r - i - 0.5;
+            int in = (int) Math.round(r - Math.sqrt(r * r - up * up));
+            g.fill(x + in, y + i, x + w - in, y + i + 1, color);
+            g.fill(x + in, y + h - 1 - i, x + w - in, y + h - i, color);
+        }
+        g.fill(x, y + r, x + w, y + h - r, color);
     }
 
     private static int fade(int color, int alpha) {
@@ -231,187 +131,13 @@ final class Menu extends Screen {
         return font.width(text) <= room ? text : font.plainSubstrByWidth(text, room - font.width("..")) + "..";
     }
 
-    @Override
-    protected void init() {
-        int w = Math.min(220, width - 20);
-        search = new EditBox(font, width / 2 - w / 2 + 8, 11, w - 16, 12, Component.literal("Search"));
-        search.setBordered(false);
-        search.setTextColor(0xFFFFFFFF);
-        search.setHint(Component.literal("Search for anything..."));
-        search.setValue(query);
-        search.setResponder(value -> {
-            query = value.trim();
-            scrolls.remove("Search");
-            expanded = null;
-        });
-        addRenderableWidget(search);
-    }
-
-    @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        g.fill(0, 0, width, height, DIMS[dim]);
-        if (TalentClient.on("fireflies")) forest(g);
-        int accent = TalentClient.accent();
-        Feature hovered = null;
-
-        for (String name : visible()) {
-            g.nextStratum();
-            int[] at = window(name);
-            // each window glides in when it first appears
-            long born = appeared.computeIfAbsent(name, key -> System.currentTimeMillis());
-            float left = 1f - Math.min(1f, (System.currentTimeMillis() - born) / 180f);
-            int x = at[0];
-            int y = at[1] + (int) (left * left * 24);
-            int w = widthOf(name);
-            int body = bodyHeight(name);
-            round(g, x - 1, y - 1, w + 2, HEAD + body + 2, fade(accent, 0x55));
-            round(g, x, y, w, HEAD + body, TalentClient.DARKS[TalentClient.darkIndex]);
-            if (name.equals("Main")) Logo.small(g, x + 3, y + 2);
-            else g.renderItem(icon(name), x + 3, y + 2);
-            g.drawString(font, name.equals("Main") ? "Owl V1" : name, x + 23, y + 6, 0xFFFFFFFF, false);
-            g.fill(x + 6, y + HEAD - 1, x + w - 6, y + HEAD, accent);
-            if (at[3] == 1) continue;
-            y += HEAD + 1;
-            if (name.equals("Main")) {
-                drawMain(g, x, y, mouseX, mouseY);
-            } else if (name.equals("Player")) {
-                drawPlayer(g, x, y, w, mouseX, mouseY);
-            } else {
-                Feature over = drawModules(g, name, x, y, mouseX, mouseY);
-                if (over != null) hovered = over;
-            }
-        }
-
-        g.nextStratum();
-        int barW = Math.min(220, width - 20);
-        round(g, width / 2 - barW / 2 - 1, 5, barW + 2, 20, fade(accent, 0x77));
-        round(g, width / 2 - barW / 2, 6, barW, 18, 0xF4140E22);
-        super.render(g, mouseX, mouseY, delta);
-        g.drawString(font, "Left: use | Right: settings | Middle: set key", 6, height - 11, fade(accent, 0xFF), true);
-
-        if (hovered != null && binding == null) {
-            g.nextStratum();
-            tooltip(g, hovered.desc, mouseX, mouseY);
-        }
-    }
-
-    private void drawMain(GuiGraphics g, int x, int y, int mouseX, int mouseY) {
-        int h = ROW_SIZES[rowSize];
-        for (String name : names()) {
-            boolean on = window(name)[2] == 1;
-            if (on) round(g, x + 3, y, W - 6, h - 1, fade(TalentClient.accent(), 0x55));
-            if (inside(mouseX, mouseY, x, y, W, h)) g.fill(x + 3, y, x + W - 3, y + h - 1, 0x20FFFFFF);
-            g.drawString(font, name, x + 9, y + (h - 8) / 2, on ? 0xFFFFFFFF : 0xFF9A9AA6, false);
-            g.drawString(font, on ? "-" : "+", x + W - 14, y + (h - 8) / 2, 0xFF9A9AA6, false);
-            y += h;
-        }
-        if (bannerFits(window("Main")[1])) Logo.big(g, x + (W - 32) / 2, y + 4);
-    }
-
-    private boolean bannerFits(int top) {
-        return top + HEAD + names().size() * ROW_SIZES[rowSize] + 41 <= height - 12;
-    }
-
-    // pine trees along the bottom and drifting fireflies
-    private void forest(GuiGraphics g) {
-        for (int i = 0, x = 0; x < width + 20; i++, x += 17) {
-            int tall = 26 + (i * 37 % 29);
-            for (int row = 0; row < tall; row += 3) {
-                int half = 2 + row * 11 / tall - (row % 12 == 9 ? 3 : 0);
-                g.fill(x - half, height - tall + row, x + half, height - tall + row + 3, 0xB0120A26);
-            }
-        }
-        double time = System.currentTimeMillis() / 1000.0;
-        for (int i = 0; i < 36; i++) {
-            int x = (int) ((i * 97 + 31) % Math.max(1, width) + Math.sin(time * 0.5 + i) * 14);
-            int y = (int) (height - 8 - (i * 53 % Math.max(1, height - 16)) + Math.cos(time * 0.7 + i * 2) * 9);
-            int glow = (int) (110 + 100 * Math.sin(time * 2 + i * 1.7));
-            g.fill(x - 1, y - 1, x + 3, y + 3, fade(0xFFFFD36E, glow / 5));
-            g.fill(x, y, x + 2, y + 2, fade(0xFFFFD36E, Math.max(0, glow)));
-        }
-    }
-
-    private void drawPlayer(GuiGraphics g, int x, int y, int w, int mouseX, int mouseY) {
-        if (minecraft.player == null) return;
-        int hour = LocalTime.now().getHour();
-        String hello = hour < 5 ? "Up late?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-        g.drawString(font, hello, x + (w - font.width(hello)) / 2, y + 3, 0xFF9A9AA6, false);
-        String me = cut(minecraft.player.getName().getString(), w - 6);
-        g.drawString(font, me, x + (w - font.width(me)) / 2, y + 13, TalentClient.accent(), false);
-        InventoryScreen.renderEntityInInventoryFollowsMouse(g, x + 6, y + 24, x + w - 6, y + 124, 40, 0.0625f,
-                mouseX, mouseY, minecraft.player);
-        String money = "Earned $" + String.format("%,.0f", TalentClient.earned);
-        String fps = "FPS " + minecraft.getFps();
-        g.drawString(font, cut(money, w - 6), x + 4, y + 128, 0xFF5CE68A, false);
-        g.drawString(font, fps, x + 4, y + 138, 0xFFC0C0C8, false);
-    }
-
-    private Feature drawModules(GuiGraphics g, String name, int x, int y, int mouseX, int mouseY) {
-        List<Row> rows = rows(name);
-        int h = ROW_SIZES[rowSize];
-        int shown = bodyRows(name, rows.size());
-        int scroll = Math.max(0, Math.min(scrolls.getOrDefault(name, 0), rows.size() - shown));
-        scrolls.put(name, scroll);
-        Feature hovered = null;
-        if (rows.isEmpty()) {
-            g.drawString(font, name.equals("Favorites") ? "Right click > Fav" : "Nothing found", x + 8, y + 4, 0xFF9A9AA6, false);
-        }
-        for (int i = scroll; i < scroll + shown; i++) {
-            Row row = rows.get(i);
-            Feature f = row.f();
-            boolean over = inside(mouseX, mouseY, x, y, W, h);
-            int color = TalentClient.colorOf(f);
-            int textY = y + (h - 8) / 2;
-            if (row.setting() == null) {
-                if (f.on) round(g, x + 3, y, W - 6, h - 1, fade(color, 0x40));
-                if (over) {
-                    g.fill(x + 3, y, x + W - 3, y + h - 1, 0x20FFFFFF);
-                    hovered = f;
-                }
-                g.drawString(font, cut(text(f), W - 36), x + 8, textY, f.on ? 0xFFFFFFFF : 0xFFB0B0BA, false);
-                if (f.isButton) {
-                    g.drawString(font, ">", x + W - 13, textY, color, false);
-                } else {
-                    // switch with a sliding knob
-                    f.anim += ((f.on ? 1f : 0f) - f.anim) * 0.3f;
-                    int sx = x + W - 24;
-                    int sy = y + (h - 8) / 2;
-                    round(g, sx, sy, 18, 8, f.on ? color : 0xFF44444E);
-                    round(g, sx + 1 + Math.round(f.anim * 9), sy + 1, 7, 6, 0xFFFFFFFF);
-                }
-            } else {
-                g.fill(x + 3, y, x + W - 3, y + h - 1, over ? 0x40FFFFFF : 0x30000000);
-                g.fill(x + 6, y, x + 7, y + h - 1, color);
-                String label = switch (row.setting()) {
-                    case "bind" -> binding == f ? "Press a key..." : "Key: " + keyName(f.bind);
-                    case "fav" -> "Favorite: " + (f.fav ? "Yes" : "No");
-                    case "color" -> "Color: " + (f.color == 0 ? "Theme" : TalentClient.COLOR_NAMES[f.color - 1]);
-                    case "limit" -> (f.id.equals("dot") ? "Size: " : "Warn at: ") + f.limit();
-                    default -> "Sound: " + (f.sound ? "On" : "Off");
-                };
-                g.drawString(font, label, x + 12, textY, 0xFFC0C0C8, false);
-            }
-            y += h;
-        }
-        if (name.equals("Giveaway") && !Giveaway.statusLine().isEmpty()) {
-            g.drawString(font, cut(Giveaway.statusLine(), W - 10), x + 6, y + Math.max(0, shown == 0 ? h : 0) + 3,
-                    0xFFFFC940, false);
-        }
-        if (rows.size() > shown) {
-            int track = shown * h;
-            int bar = Math.max(8, track * shown / rows.size());
-            int top = y - track + (track - bar) * scroll / (rows.size() - shown);
-            g.fill(x + W - 2, top, x + W - 1, top + bar, TalentClient.accent());
-        }
-        return hovered;
-    }
-
-    private void tooltip(GuiGraphics g, String desc, int mouseX, int mouseY) {
+    // text split into at most "most" lines that fit
+    private List<String> wrap(String text, int room, int most) {
         List<String> lines = new ArrayList<>();
         String line = "";
-        for (String word : desc.split(" ")) {
+        for (String word : text.split(" ")) {
             String next = line.isEmpty() ? word : line + " " + word;
-            if (font.width(next) > 150 && !line.isEmpty()) {
+            if (font.width(next) > room && !line.isEmpty()) {
                 lines.add(line);
                 line = word;
             } else {
@@ -419,10 +145,390 @@ final class Menu extends Screen {
             }
         }
         lines.add(line);
+        if (lines.size() > most) {
+            String last = lines.get(most - 1) + " " + lines.get(most);
+            lines = new ArrayList<>(lines.subList(0, most));
+            lines.set(most - 1, cut(last, room));
+        }
+        return lines;
+    }
+
+    private void glass(GuiGraphics g, int x, int y, int w, int h) {
+        round(g, x - 1, y - 1, w + 2, h + 2, 0x608FA8FF);
+        round(g, x, y, w, h, TalentClient.DARKS[TalentClient.darkIndex]);
+        // shine along the top, with a bright drop that drifts across
+        g.fill(x + 9, y + 1, x + w - 9, y + 2, 0x50FFFFFF);
+        g.fill(x + 7, y + 2, x + w - 7, y + 4, 0x16FFFFFF);
+        double time = System.currentTimeMillis() / 2600.0 + y * 0.03;
+        int glint = x + 12 + (int) ((Math.sin(time) + 1) / 2 * Math.max(1, w - 50));
+        g.fill(glint, y + 1, glint + 24, y + 2, 0x90D6E4FF);
+        g.fill(glint + 6, y + 2, glint + 18, y + 3, 0x50C9B8FF);
+    }
+
+    // section title -> the cards under it
+    private List<String> sections() {
+        if (!query.isEmpty()) return List.of("RESULTS");
+        if (tab.equals("Giveaway")) return List.of("CONTROLS", "GAMES", "CONNECT CHAT");
+        return List.of(tab.equals("Favorites") ? "YOUR FAVORITES" : "OPTIONS");
+    }
+
+    private List<Feature> cards(String section) {
+        List<Feature> list = new ArrayList<>();
+        String find = query.toLowerCase();
+        for (Feature f : TalentClient.features) {
+            boolean control = List.of("g_timer", "g_start", "g_test", "g_reroll", "g_pay", "g_limit", "g_cancel").contains(f.id);
+            boolean connect = f.id.startsWith("tw_") || f.id.startsWith("yt_");
+            boolean match = switch (section) {
+                case "RESULTS" -> (text(f) + " " + f.desc + " " + f.panel).toLowerCase().contains(find);
+                case "YOUR FAVORITES" -> f.fav;
+                case "CONTROLS" -> control;
+                case "CONNECT CHAT" -> connect;
+                case "GAMES" -> f.panel.equals("Giveaway") && !control && !connect;
+                default -> f.panel.equals(tab);
+            };
+            if (match) list.add(f);
+        }
+        return list;
+    }
+
+    private String subtitle() {
+        if (!Giveaway.statusLine().isEmpty() && tab.equals("Giveaway")) return Giveaway.statusLine();
+        return switch (query.isEmpty() ? tab : "") {
+            case "Giveaway" -> "12 games. Viewers type !join on Twitch or YouTube.";
+            case "Favorites" -> "Your most used buttons, in one place.";
+            case "HUD" -> "Choose what shows on your screen.";
+            case "PvP" -> "Gear, totems and practice stats.";
+            case "Alerts" -> "Warnings when something runs low.";
+            case "Boost" -> "More FPS and a calmer camera.";
+            case "Money" -> "Payments you receive.";
+            case "Style" -> "Make the menu yours.";
+            default -> "Everything that matches your search.";
+        };
+    }
+
+    // ---------- drawing ----------
+    @Override
+    protected void init() {
+        layout();
+        search = new EditBox(font, left + 26, top + 8, barWidth() - 36, 12, Component.literal("Search"));
+        search.setBordered(false);
+        search.setTextColor(0xFFFFFFFF);
+        search.setHint(Component.literal("Search for any feature"));
+        search.setValue(query);
+        search.setResponder(value -> {
+            query = value.trim();
+            show(null);
+        });
+        addRenderableWidget(search);
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        layout();
+        spots.clear();
+        long now = System.currentTimeMillis();
+        ease = 1f - (float) Math.exp(-(now - lastFrame) / 55.0);
+        lastFrame = now;
+        shownScroll += (scroll - shownScroll) * ease;
+        if (Math.abs(scroll - shownScroll) < 0.6f) shownScroll = scroll;
+        int accent = TalentClient.accent();
+        g.fill(0, 0, width, height, DIMS[dim]);
+        Sky.draw(g, width, height);
+
+        top += (int) (easeOut(now - openedAt, 280f) * 40);
+        search.setY(top + 8);
+        g.nextStratum();
+        glass(g, left, top, barWidth(), 24);
+        // magnifying glass
+        round(g, left + 9, top + 7, 8, 8, 0xFFB8A8D8);
+        g.fill(left + 11, top + 9, left + 15, top + 13, 0xFF241A36);
+        g.fill(left + 15, top + 14, left + 18, top + 17, 0xFFB8A8D8);
+
+        drawSidebar(g, mouseX, mouseY);
+        String hover = drawContent(g, mouseX, mouseY, accent);
+        if (playerW > 0) drawPlayer(g, mouseX, mouseY, accent);
+        super.render(g, mouseX, mouseY, delta);
+
+        g.nextStratum();
+        if (hover != null) tooltip(g, hover, mouseX, mouseY);
+    }
+
+    private void drawSidebar(GuiGraphics g, int mouseX, int mouseY) {
+        int y = top + 30;
+        int h = tall - 30;
+        glass(g, left, y, sideW, h);
+        Logo.small(g, left + 7, y + 5);
+        g.drawString(font, cut("Lost Client", sideW - 30), left + 27, y + 9, 0xFFB8A8D8, false);
+        int each = Math.min(24, (h - 28) / TABS.length);
+        int ty = y + 25;
+        int index = java.util.Arrays.asList(TABS).indexOf(tab);
+        float target = index * each;
+        pillY = pillY < 0 ? target : pillY + (target - pillY) * ease;
+        if (query.isEmpty()) {
+            round(g, left + 4, ty + Math.round(pillY), sideW - 8, each - 2, fade(TalentClient.accent(), 0xB0));
+            g.fill(left + 12, ty + Math.round(pillY) + 1, left + sideW - 12, ty + Math.round(pillY) + 2, 0x60FFFFFF);
+        }
+        for (String name : TABS) {
+            boolean picked = query.isEmpty() && tab.equals(name);
+            if (!picked && inside(mouseX, mouseY, left + 4, ty, sideW - 8, each - 2)) {
+                round(g, left + 4, ty, sideW - 8, each - 2, 0x28FFFFFF);
+            }
+            g.renderItem(icon(name), left + 8, ty + (each - 2 - 16) / 2);
+            g.drawString(font, name, left + 28, ty + (each - 10) / 2, picked ? 0xFFFFFFFF : 0xFFC0B8D0, false);
+            spots.add(new Spot(left + 4, ty, sideW - 8, each - 2, null, "tab:" + name));
+            ty += each;
+        }
+    }
+
+    // returns the description to show as a tooltip
+    private String drawContent(GuiGraphics g, int mouseX, int mouseY, int accent) {
+        int x = left + sideW + 6;
+        int y = top + 30;
+        int w = barWidth() - sideW - 6;
+        int h = tall - 30;
+        glass(g, x, y, w, h);
+        x += (int) (easeOut(System.currentTimeMillis() - changedAt, 260f) * 30);
+        if (detail != null) {
+            drawDetail(g, mouseX, mouseY, x, y, w, h);
+            return null;
+        }
+        g.drawString(font, (query.isEmpty() ? tab : "Search").toUpperCase(), x + 10, y + 8, accent, false);
+        g.drawString(font, cut(subtitle(), w - 20), x + 10, y + 19, 0xFFD8D0E8, false);
+
+        int viewTop = y + 31;
+        int viewBottom = y + h - 4;
+        int columns = w >= 250 ? 2 : 1;
+        int cardW = (w - 16 - (columns - 1) * 6) / columns;
+        int cardH = CARD_HEIGHTS[rowSize];
+        scroll = Math.max(0, Math.min(scroll, maxScroll));
+        int cy = viewTop - (int) shownScroll;
+        String hover = null;
+
+        g.enableScissor(x, viewTop, x + w, viewBottom);
+        for (String section : sections()) {
+            List<Feature> list = cards(section);
+            boolean shut = folded.contains(section);
+            g.drawString(font, (shut ? "+ " : "- ") + section, x + 10, cy + 3, 0xFFEDE6FF, false);
+            int line = x + 16 + font.width("- " + section);
+            g.fill(line, cy + 7, x + w - 10, cy + 8, 0x40D8C8FF);
+            if (cy + 14 > viewTop && cy < viewBottom) spots.add(new Spot(x + 6, cy, w - 12, 14, null, section));
+            cy += 16;
+            if (shut) continue;
+            if (list.isEmpty()) {
+                String none = section.equals("YOUR FAVORITES") ? "Right click a card to favorite it." : "Nothing found.";
+                g.drawString(font, cut(none, w - 20), x + 10, cy + 2, 0xFF9A90AE, false);
+                cy += 14;
+            }
+            for (int i = 0; i < list.size(); i++) {
+                Feature f = list.get(i);
+                int bx = x + 8 + (i % columns) * (cardW + 6);
+                int by = cy + (i / columns) * (cardH + 5);
+                if (by + cardH < viewTop || by > viewBottom) continue;
+                boolean over = inside(mouseX, mouseY, bx, by, cardW, cardH)
+                        && mouseY >= viewTop && mouseY < viewBottom;
+                int color = TalentClient.colorOf(f);
+                // cards swell a little under the mouse
+                float lift = hovers.getOrDefault(f, 0f);
+                lift += ((over ? 1f : 0f) - lift) * ease;
+                hovers.put(f, lift);
+                int grow = Math.round(lift * 2);
+                round(g, bx - grow, by - grow / 2, cardW + grow * 2, cardH + grow, 0x408FA8FF);
+                round(g, bx - grow + 1, by - grow / 2 + 1, cardW + grow * 2 - 2, cardH + grow - 2, 0x70181240);
+                g.fill(bx + 8, by - grow / 2 + 1, bx + cardW - 8, by - grow / 2 + 2, 0x38FFFFFF);
+                round(g, bx, by, cardW, cardH, f.on ? fade(color, over ? 0x60 : 0x45) : over ? 0x38FFFFFF : 0x1CFFFFFF);
+                int room = cardW - 40;
+                int most = rowSize == 2 ? 1 : rowSize == 1 ? 3 : 2;
+                g.drawString(font, cut(text(f), room), bx + 8, by + 5, 0xFFFFFFFF, false);
+                List<String> lines = wrap(f.desc, room, most);
+                for (int n = 0; n < lines.size(); n++) {
+                    g.drawString(font, lines.get(n), bx + 8, by + 16 + n * 9, 0xFFB4AAC8, false);
+                }
+                if (f.isButton) {
+                    g.drawString(font, ">", bx + cardW - 16, by + cardH / 2 - 4, 0xFFD8D0E8, false);
+                } else {
+                    // on = an amethyst block sits in the slot, off = empty slot
+                    int sx = bx + cardW - 28;
+                    int sy = by + cardH / 2 - 10;
+                    round(g, sx, sy, 20, 20, f.on ? 0xFFC9A0FF : 0xFF4A4458);
+                    round(g, sx + 1, sy + 1, 18, 18, 0xFF181240);
+                    if (f.on) g.renderItem(new ItemStack(Items.AMETHYST_BLOCK), sx + 2, sy + 2);
+                }
+                if (over) hover = f.desc;
+                int visibleTop = Math.max(by, viewTop);
+                spots.add(new Spot(bx, visibleTop, cardW, Math.min(by + cardH, viewBottom) - visibleTop, f, null));
+            }
+            cy += ((list.size() + columns - 1) / columns) * (cardH + 5) + 3;
+        }
+        g.disableScissor();
+
+        int total = cy + (int) shownScroll - viewTop;
+        int view = viewBottom - viewTop;
+        maxScroll = Math.max(0, total - view);
+        if (maxScroll > 0) {
+            int bar = Math.max(14, view * view / total);
+            int by = viewTop + (view - bar) * Math.min(scroll, maxScroll) / maxScroll;
+            g.fill(x + w - 4, by, x + w - 2, by + bar, 0x90D8C8FF);
+        }
+        return hover;
+    }
+
+    private void drawPlayer(GuiGraphics g, int mouseX, int mouseY, int accent) {
+        if (minecraft.player == null) return;
+        int x = left + wide - playerW;
+        glass(g, x, top, playerW, tall);
+        int hour = LocalTime.now().getHour();
+        String hello = hour < 5 ? "Up late?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+        g.drawString(font, hello, x + (playerW - font.width(hello)) / 2, top + 8, 0xFFB4AAC8, false);
+        String me = cut(minecraft.player.getName().getString(), playerW - 8);
+        g.drawString(font, me, x + (playerW - font.width(me)) / 2, top + 19, 0xFFFFFFFF, false);
+
+        int bottom = top + tall - 40;
+        int size = Math.max(24, Math.min(46, (bottom - top - 40) / 3));
+        InventoryScreen.renderEntityInInventoryFollowsMouse(g, x + 6, top + 34, x + playerW - 6, bottom, size,
+                0.0625f, mouseX, mouseY, minecraft.player);
+        g.drawString(font, "FPS " + minecraft.getFps(), x + 6, bottom + 17, 0xFFD8D0E8, false);
+        g.fill(x + 6, bottom + 29, x + playerW - 6, bottom + 30, accent);
+    }
+
+    // the full page for one feature: everything you can change about it
+    private void drawDetail(GuiGraphics g, int mouseX, int mouseY, int x, int y, int w, int h) {
+        Feature f = detail;
+        int color = TalentClient.colorOf(f);
+        chip(g, mouseX, mouseY, x + 10, y + 8, "< Back", false, "d:back");
+        g.drawString(font, cut(text(f), w - 80), x + 62, y + 12, 0xFFFFFFFF, false);
+        g.fill(x + 10, y + 27, x + w - 10, y + 28, fade(color, 0xA0));
+
+        int viewTop = y + 32;
+        int viewBottom = y + h - 6;
+        scroll = Math.max(0, Math.min(scroll, maxScroll));
+        int cy = viewTop - (int) shownScroll;
+        g.enableScissor(x, viewTop, x + w, viewBottom);
+        for (String line : wrap(f.desc, w - 24, 6)) {
+            g.drawString(font, line, x + 12, cy + 2, 0xFFC4CCF0, false);
+            cy += 10;
+        }
+        cy += 8;
+        int cx = x + 12;
+        if (f.isButton) {
+            chip(g, mouseX, mouseY, cx, cy, "Use it now", true, "d:run");
+        } else {
+            chip(g, mouseX, mouseY, cx, cy, f.on ? "Turned ON" : "Turned OFF", f.on, "d:run");
+            if (f.on) g.renderItem(new ItemStack(Items.AMETHYST_BLOCK), cx + 84, cy);
+        }
+        cy += 24;
+
+        cy = heading(g, x, cy, w, "SHORTCUT KEY");
+        chip(g, mouseX, mouseY, cx, cy, binding == f ? "Press a key..." : "Key: " + keyName(f.bind), binding == f, "d:key");
+        cy += 22;
+        cy = heading(g, x, cy, w, "FAVORITE");
+        chip(g, mouseX, mouseY, cx, cy, f.fav ? "In Favorites" : "Add to Favorites", f.fav, "d:fav");
+        cy += 22;
+
+        cy = heading(g, x, cy, w, "COLOR");
+        int sx = cx;
+        for (int i = 0; i <= TalentClient.COLOR_NAMES.length; i++) {
+            if (sx + 16 > x + w - 8) {
+                sx = cx;
+                cy += 19;
+            }
+            int shade = i == 0 ? TalentClient.accent() : i - 1 < TalentClient.COLORS.length ? TalentClient.COLORS[i - 1]
+                    : 0xFF000000 | java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 4000) / 4000f, 0.55f, 1f);
+            if (f.color == i) round(g, sx - 2, cy - 2, 20, 20, 0xFFFFFFFF);
+            round(g, sx, cy, 16, 16, shade);
+            if (i == 0) g.drawString(font, "T", sx + 5, cy + 4, 0xFF101030, false);
+            spot(sx, cy, 16, 16, "d:color:" + i);
+            sx += 21;
+        }
+        cy += 24;
+
+        if (f.limits != null && f.limits.length > 1) {
+            cy = heading(g, x, cy, w, f.id.equals("dot") ? "SIZE" : "WARN ME AT");
+            int lx = cx;
+            for (int i = 0; i < f.limits.length; i++) {
+                String value = String.valueOf(f.limits[i]);
+                chip(g, mouseX, mouseY, lx, cy, value, f.choice % f.limits.length == i, "d:limit:" + i);
+                lx += font.width(value) + 20;
+            }
+            cy += 22;
+        }
+        if (f.test != null) {
+            cy = heading(g, x, cy, w, "WARNING SOUND");
+            chip(g, mouseX, mouseY, cx, cy, f.sound ? "Sound ON" : "Sound OFF", f.sound, "d:sound");
+            cy += 22;
+        }
+        cy += 6;
+        chip(g, mouseX, mouseY, cx, cy, "Reset this feature", false, "d:reset");
+        cy += 22;
+        g.disableScissor();
+
+        int total = cy + (int) shownScroll - viewTop;
+        maxScroll = Math.max(0, total - (viewBottom - viewTop));
+    }
+
+    private int heading(GuiGraphics g, int x, int y, int w, String title) {
+        g.drawString(font, title, x + 12, y + 1, 0xFF8FA8FF, false);
+        g.fill(x + 18 + font.width(title), y + 5, x + w - 12, y + 6, 0x308FA8FF);
+        return y + 13;
+    }
+
+    private void chip(GuiGraphics g, int mouseX, int mouseY, int x, int y, String label, boolean lit, String action) {
+        int w = font.width(label) + 14;
+        boolean over = inside(mouseX, mouseY, x, y, w, 16);
+        round(g, x, y, w, 16, lit ? fade(TalentClient.accent(), over ? 0xE0 : 0xB0) : over ? 0x50FFFFFF : 0x28FFFFFF);
+        g.fill(x + 6, y + 1, x + w - 6, y + 2, 0x40FFFFFF);
+        g.drawString(font, label, x + 7, y + 4, 0xFFFFFFFF, false);
+        spot(x, y, w, 16, action);
+    }
+
+    // only things you can actually see can be clicked
+    private void spot(int x, int y, int w, int h, String action) {
+        if (action.equals("d:back") || (y >= top + 60 && y + h <= top + tall)) {
+            spots.add(new Spot(x, y, w, h, null, action));
+        }
+    }
+
+    private void press(String action) {
+        Feature f = detail;
+        String[] parts = action.split(":");
+        switch (parts[1]) {
+            case "back" -> show(null);
+            case "run" -> TalentClient.click(f);
+            case "key" -> binding = binding == f ? null : f;
+            case "fav" -> f.fav = !f.fav;
+            case "sound" -> f.sound = !f.sound;
+            case "color" -> f.color = Integer.parseInt(parts[2]);
+            case "limit" -> f.choice = Integer.parseInt(parts[2]);
+            default -> {
+                f.color = 0;
+                f.choice = 0;
+                f.sound = false;
+                f.bind = 0;
+            }
+        }
+        TalentClient.save();
+    }
+
+    // switch pages with a fresh slide-in
+    private void show(Feature f) {
+        detail = f;
+        binding = null;
+        scroll = 0;
+        shownScroll = 0;
+        maxScroll = 0;
+        changedAt = System.currentTimeMillis();
+    }
+
+    private static float easeOut(long since, float time) {
+        float left = 1f - Math.min(1f, since / time);
+        return left * left * left;
+    }
+
+    private void tooltip(GuiGraphics g, String desc, int mouseX, int mouseY) {
+        List<String> lines = wrap(desc, 150, 6);
         int x = Math.max(0, Math.min(mouseX + 10, width - 162));
-        int y = Math.max(0, Math.min(mouseY + 10, height - lines.size() * 10 - 8));
+        int y = Math.max(0, Math.min(mouseY + 12, height - lines.size() * 10 - 8));
         round(g, x - 1, y - 1, 162, lines.size() * 10 + 8, TalentClient.accent());
-        round(g, x, y, 160, lines.size() * 10 + 6, 0xFA140E22);
+        round(g, x, y, 160, lines.size() * 10 + 6, 0xFA181240);
         for (int i = 0; i < lines.size(); i++) {
             g.drawString(font, lines.get(i), x + 5, y + 4 + i * 10, 0xFFFFFFFF, false);
         }
@@ -436,66 +542,34 @@ final class Menu extends Screen {
         int button = event.button();
         if (super.mouseClicked(event, doubleClick)) return true;
         setFocused(null);
-        List<String> shown = visible();
-        for (int n = shown.size() - 1; n >= 0; n--) {
-            String name = shown.get(n);
-            int[] at = window(name);
-            int w = widthOf(name);
-            if (!inside(mx, my, at[0], at[1], w, HEAD + bodyHeight(name))) continue;
-            toFront(name);
-            if (my < at[1] + HEAD) {
-                if (button == 1) {
-                    at[3] = 1 - at[3];
+        for (Spot spot : spots) {
+            if (!inside(mx, my, spot.x(), spot.y(), spot.w(), spot.h())) continue;
+            if (spot.f() != null) {
+                if (button == 0) {
+                    TalentClient.click(spot.f());
                 } else {
-                    dragging = name;
-                    grabX = (int) mx - at[0];
-                    grabY = (int) my - at[1];
+                    Feature chosen = spot.f();
+                    show(chosen);
+                    if (button == 2) binding = chosen;
                 }
-                return true;
-            }
-            int index = (int) ((my - at[1] - HEAD - 1) / ROW_SIZES[rowSize]);
-            if (name.equals("Main")) {
-                if (index >= 0 && index < names().size()) open(names().get(index));
-                TalentClient.save();
-            } else if (!name.equals("Player")) {
-                List<Row> rows = rows(name);
-                if (index >= 0 && index < bodyRows(name, rows.size())) {
-                    press(rows.get(scrolls.getOrDefault(name, 0) + index), button);
-                }
+            } else if (spot.section().startsWith("d:")) {
+                press(spot.section());
+            } else if (spot.section().startsWith("tab:")) {
+                tab = spot.section().substring(4);
+                show(null);
+                search.setValue("");
+            } else if (!folded.remove(spot.section())) {
+                folded.add(spot.section());
             }
             return true;
         }
-        binding = null;
         return false;
-    }
-
-    private void press(Row row, int button) {
-        Feature f = row.f();
-        if (row.setting() == null) {
-            if (button == 1) {
-                expanded = expanded == f ? null : f;
-            } else if (button == 2) {
-                expanded = f;
-                binding = f;
-            } else {
-                TalentClient.click(f);
-            }
-            return;
-        }
-        switch (row.setting()) {
-            case "bind" -> binding = binding == f ? null : f;
-            case "fav" -> f.fav = !f.fav;
-            case "color" -> f.color = (f.color + 1) % (TalentClient.COLOR_NAMES.length + 1);
-            case "limit" -> f.choice++;
-            default -> f.sound = !f.sound;
-        }
-        TalentClient.save();
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        int key = event.key();
         if (binding != null) {
-            int key = event.key();
             boolean clear = key == GLFW.GLFW_KEY_ESCAPE || key == GLFW.GLFW_KEY_DELETE
                     || key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_RIGHT_SHIFT;
             binding.bind = clear ? 0 : key;
@@ -504,41 +578,17 @@ final class Menu extends Screen {
             TalentClient.save();
             return true;
         }
+        if (detail != null && key == GLFW.GLFW_KEY_ESCAPE) {
+            show(null);
+            return true;
+        }
         return super.keyPressed(event);
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
-        List<String> shown = visible();
-        for (int n = shown.size() - 1; n >= 0; n--) {
-            String name = shown.get(n);
-            int[] at = window(name);
-            if (!inside(mx, my, at[0], at[1], widthOf(name), HEAD + bodyHeight(name))) continue;
-            scrolls.merge(name, -(int) Math.signum(scrollY), Integer::sum);
-            return true;
-        }
-        return super.mouseScrolled(mx, my, scrollX, scrollY);
-    }
-
-    @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        if (dragging != null) {
-            int[] at = window(dragging);
-            at[0] = (int) event.x() - grabX;
-            at[1] = (int) event.y() - grabY;
-            return true;
-        }
-        return super.mouseDragged(event, dragX, dragY);
-    }
-
-    @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        if (dragging != null) {
-            dragging = null;
-            TalentClient.save();
-            return true;
-        }
-        return super.mouseReleased(event);
+        scroll = Math.max(0, Math.min(maxScroll, scroll - (int) (scrollY * 28)));
+        return true;
     }
 
     @Override
