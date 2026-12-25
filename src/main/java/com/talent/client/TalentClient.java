@@ -9,6 +9,8 @@ import java.util.function.BiPredicate;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
@@ -65,7 +67,7 @@ public class TalentClient implements ClientModInitializer {
         features.add(f);
     }
 
-    private static void toggle(String panel, String id, String label, String desc) {
+    static void toggle(String panel, String id, String label, String desc) {
         Feature f = new Feature(panel, id, label, desc);
         f.on = true;
         features.add(f);
@@ -81,6 +83,7 @@ public class TalentClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Giveaway.addButtons();
+        Extras.addButtons();
         toggle("Style", "watermark", "Watermark", "Shows the Lost Client logo on screen.");
         toggle("Style", "sounds", "Click Sounds", "A chime when you use something.");
         button("Style", "sky", "Sky Theme", "Midnight Sky, Milky Way, Galaxy, Night Forest or off.");
@@ -91,6 +94,12 @@ public class TalentClient implements ClientModInitializer {
         Sky.pick = 3;
         load();
         Giveaway.load();
+        Extras.load();
+
+        ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (!overlay) Extras.gameMessage(message.getString().replaceAll("\u00a7.", "").trim());
+        });
+        ClientSendMessageEvents.ALLOW_COMMAND.register(Extras::allowCommand);
 
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("talentclient", "main"));
@@ -103,6 +112,7 @@ public class TalentClient implements ClientModInitializer {
             }
             if (mc.player == null || mc.level == null) return;
             Giveaway.tick();
+            Extras.tick();
             keybinds(mc);
         });
 
@@ -131,7 +141,10 @@ public class TalentClient implements ClientModInitializer {
                 case "sky" -> Sky.pick = (Sky.pick + 1) % Sky.NAMES.length;
                 case "pheight" -> Menu.rowSize = (Menu.rowSize + 1) % 3;
                 case "pdim" -> Menu.dim = (Menu.dim + 1) % 3;
-                default -> Giveaway.click(f.id);
+                default -> {
+                    if (f.panel.equals("Giveaway")) Giveaway.click(f.id);
+                    else Extras.click(f.id);
+                }
             }
         } else {
             f.on = !f.on;
@@ -166,6 +179,7 @@ public class TalentClient implements ClientModInitializer {
             Logo.small(g, 6, 5);
             g.drawString(mc.font, "Lost Client", 26, 9, accent(), true);
         }
+        Extras.draw(g);
         Giveaway.draw(g);
     }
 
@@ -175,7 +189,7 @@ public class TalentClient implements ClientModInitializer {
 
     private static void load() {
         for (Feature f : features) {
-            f.fav = List.of("tw_connect", "g_timer", "g_RAFFLE", "g_start", "g_test").contains(f.id);
+            f.fav = List.of("g_go", "au_start", "tw_connect", "g_timer", "g_start", "au_stop", "move").contains(f.id);
         }
         try {
             if (!Files.exists(saveFile())) return;

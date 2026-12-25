@@ -24,7 +24,8 @@ import org.lwjgl.glfw.GLFW;
 final class Menu extends Screen {
     private static final int[] CARD_HEIGHTS = {36, 46, 26};
     private static final int[] DIMS = {0x40000000, 0xA0000000, 0x00000000};
-    private static final String[] TABS = {"Favorites", "Giveaway", "Style"};
+    private static final String[] TABS = {"For You", "Giveaway", "Auction", "Goal", "Profit", "Payments",
+            "Pay Warnings", "Reminders", "Layout", "Style"};
 
     static int rowSize;
     static int dim;
@@ -77,11 +78,13 @@ final class Menu extends Screen {
 
     private static ItemStack icon(String name) {
         return new ItemStack(switch (name) {
-            case "HUD" -> Items.COMPASS;
-            case "PvP" -> Items.END_CRYSTAL;
-            case "Alerts" -> Items.BELL;
-            case "Boost" -> Items.FIREWORK_ROCKET;
-            case "Money" -> Items.EMERALD;
+            case "Auction" -> Items.GOLD_INGOT;
+            case "Goal" -> Items.NETHER_STAR;
+            case "Profit" -> Items.EMERALD;
+            case "Payments" -> Items.PAPER;
+            case "Pay Warnings" -> Items.BELL;
+            case "Reminders" -> Items.CLOCK;
+            case "Layout" -> Items.COMPASS;
             case "Giveaway" -> Items.CAKE;
             case "Style" -> Items.BRUSH;
             default -> Items.NETHER_STAR;
@@ -95,7 +98,7 @@ final class Menu extends Screen {
             case "pheight" -> "Card Size: " + new String[] {"Normal", "Big", "Small"}[rowSize];
             case "sky" -> "Sky: " + Sky.NAMES[Sky.pick];
             case "pdim" -> "Dim: " + new String[] {"Soft", "Dark", "Off"}[dim];
-            default -> Giveaway.label(f.id, f.label);
+            default -> f.panel.equals("Giveaway") ? Giveaway.label(f.id, f.label) : Extras.label(f.id, f.label);
         };
     }
 
@@ -169,14 +172,14 @@ final class Menu extends Screen {
     private List<String> sections() {
         if (!query.isEmpty()) return List.of("RESULTS");
         if (tab.equals("Giveaway")) return List.of("CONTROLS", "GAMES", "CONNECT CHAT");
-        return List.of(tab.equals("Favorites") ? "YOUR FAVORITES" : "OPTIONS");
+        return List.of(tab.equals("For You") ? "YOUR FAVORITES" : "OPTIONS");
     }
 
     private List<Feature> cards(String section) {
         List<Feature> list = new ArrayList<>();
         String find = query.toLowerCase();
         for (Feature f : TalentClient.features) {
-            boolean control = List.of("g_timer", "g_start", "g_test", "g_reroll", "g_pay", "g_limit", "g_cancel").contains(f.id);
+            boolean control = List.of("g_go", "g_timer", "g_start", "g_test", "g_reroll", "g_pay", "g_limit", "g_cancel").contains(f.id);
             boolean connect = f.id.startsWith("tw_") || f.id.startsWith("yt_");
             boolean match = switch (section) {
                 case "RESULTS" -> (text(f) + " " + f.desc + " " + f.panel).toLowerCase().contains(find);
@@ -192,15 +195,17 @@ final class Menu extends Screen {
     }
 
     private String subtitle() {
-        if (!Giveaway.statusLine().isEmpty() && tab.equals("Giveaway")) return Giveaway.statusLine();
+        if (!Giveaway.statusLine().isEmpty() && query.isEmpty()) return Giveaway.statusLine();
         return switch (query.isEmpty() ? tab : "") {
-            case "Giveaway" -> "12 games. Viewers type !join on Twitch or YouTube.";
-            case "Favorites" -> "Your most used buttons, in one place.";
-            case "HUD" -> "Choose what shows on your screen.";
-            case "PvP" -> "Gear, totems and practice stats.";
-            case "Alerts" -> "Warnings when something runs low.";
-            case "Boost" -> "More FPS and a calmer camera.";
-            case "Money" -> "Payments you receive.";
+            case "For You" -> "Your most used buttons, in one place.";
+            case "Giveaway" -> "Pick a game, then press START.";
+            case "Auction" -> "Highest !bid wins. Hand over the item after they pay.";
+            case "Goal" -> "A money goal your viewers can see.";
+            case "Profit" -> "What came in and went out.";
+            case "Payments" -> "Who paid you, and who you paid.";
+            case "Pay Warnings" -> "Stops accidental big payments.";
+            case "Reminders" -> "A chime so you don't forget.";
+            case "Layout" -> "Move your overlays.";
             case "Style" -> "Make the menu yours.";
             default -> "Everything that matches your search.";
         };

@@ -117,6 +117,24 @@ final class Giveaway {
     private Giveaway() {
     }
 
+    static void say(String text) {
+        status = text;
+    }
+
+    static boolean busy() {
+        return stage == Stage.JOINING || stage == Stage.PLAYING;
+    }
+
+    static boolean chatReady() {
+        return !chatId.isEmpty() || twitch != null;
+    }
+
+    static void listenNow() {
+        listenFrom = Instant.now();
+        pageToken = "";
+        nextPoll = 0;
+    }
+
     static String statusLine() {
         return status;
     }
@@ -131,15 +149,17 @@ final class Giveaway {
         TalentClient.button("Giveaway", "yt_link", "2. Paste Live Link",
                 "Copy the link of your live stream, then click.");
         TalentClient.button("Giveaway", "yt_connect", "3. Connect", "Links the mod to your live chat.");
+        TalentClient.button("Giveaway", "g_go", "START GIVEAWAY",
+                "Starts the timer for the picked game. Viewers type !join username");
         for (Game g : Game.values()) {
             TalentClient.button("Giveaway", "g_" + g.name(), g.label,
-                    g.desc + " Click to open joining: !join username");
+                    g.desc + " Click to pick it, then press Start.");
         }
         TalentClient.button("Giveaway", "g_timer", "Timer",
                 "How long people can join: 1 to 6 minutes. Set it before opening a game.");
         TalentClient.button("Giveaway", "g_start", "Close Entries Now", "Stops the timer early and starts the game.");
         TalentClient.button("Giveaway", "g_test", "Add Test Players",
-                "Adds 20 fake players so you can try a game. Open a game first.");
+                "Adds 20 fake players. Press Start first.");
         TalentClient.button("Giveaway", "g_reroll", "Reroll Winner", "Picks someone else if the winner is gone.");
         TalentClient.button("Giveaway", "g_pay", "Pay Winner", "Types /pay winner. You add the amount.");
         TalentClient.button("Giveaway", "g_limit", "Max Players", "Change the player limit.");
@@ -147,6 +167,8 @@ final class Giveaway {
     }
 
     static String label(String id, String fallback) {
+        if (id.equals("g_go")) return "START: " + game.label;
+        if (id.equals("g_" + game.name())) return fallback + " (picked)";
         if (id.equals("g_limit")) return "Max Players: " + LIMITS[limitPick];
         if (id.equals("g_timer")) return "Timer: " + minutes + " min";
         if (id.equals("tw_name")) return twitchName.isEmpty() ? fallback : "Twitch: " + twitchName;
@@ -209,6 +231,7 @@ final class Giveaway {
                 save();
             }
             case "g_start" -> start();
+            case "g_go" -> open(game);
             case "g_limit" -> limitPick = (limitPick + 1) % LIMITS.length;
             case "g_pay" -> {
                 if (test) {
@@ -223,7 +246,14 @@ final class Giveaway {
                 status = "";
             }
             default -> {
-                if (id.startsWith("g_")) open(Game.valueOf(id.substring(2)));
+                if (!id.startsWith("g_")) return;
+                if (busy()) {
+                    status = "Stop the current game first.";
+                } else {
+                    reset();
+                    game = Game.valueOf(id.substring(2));
+                    status = "Picked " + game.label + ". Press START.";
+                }
             }
         }
     }
@@ -243,6 +273,10 @@ final class Giveaway {
     }
 
     private static void open(Game chosen) {
+        if (busy() || Extras.selling()) {
+            status = "Finish the current game or auction first.";
+            return;
+        }
         if (chatId.isEmpty() && twitch == null) {
             status = "Connect Twitch or YouTube first.";
             return;
@@ -348,7 +382,7 @@ final class Giveaway {
                 start();
             }
         }
-        boolean needsChat = stage == Stage.JOINING || (stage == Stage.PLAYING && game != Game.ELIMINATE);
+        boolean needsChat = Extras.selling() || stage == Stage.JOINING || (stage == Stage.PLAYING && game != Game.ELIMINATE);
         spinSound(now);
         // only read chat while a game needs it, to save your daily YouTube quota
         if (needsChat && !chatId.isEmpty() && !waiting && now >= nextPoll) poll();
@@ -420,6 +454,7 @@ final class Giveaway {
 
     // ---------- chat messages ----------
     private static void message(String channel, String text) {
+        Extras.chat(channel, text);
         if (stage == Stage.JOINING) {
             Matcher match = JOIN.matcher(text);
             if (test || !match.matches() || players.size() >= LIMITS[limitPick] || players.containsKey(channel)) return;
@@ -663,7 +698,7 @@ final class Giveaway {
     // ---------- test players and rerolls ----------
     private static void addTestPlayers() {
         if (stage != Stage.JOINING) {
-            status = "Open a game first.";
+            status = "Press Start first.";
             return;
         }
         if (!players.isEmpty() && !test) {
