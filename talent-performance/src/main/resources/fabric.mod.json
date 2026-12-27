@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "talentperformance",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Talent Performance",
-  "description": "Press K for FPS Boost. Made By Talent.",
+  "description": "Press K for the menu. Made By Talent.",
   "environment": "client",
   "entrypoints": { "client": ["com.talent.performance.TalentPerformance"] },
   "mixins": ["talentperformance.mixins.json"],

@@ -20,9 +20,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 
-/** K turns FPS Boost on and off. Turning it off puts your old video settings back. */
+/** K opens the menu. Turning FPS Boost off puts your old video settings back. */
 public class TalentPerformance implements ClientModInitializer {
     public static boolean boost;
+    public static boolean noParticles;
+    static boolean counter = true;
     private static final int BLUE = 0xFF6EC3FF;
     private final Properties saved = new Properties();
     private Path file;
@@ -35,20 +37,21 @@ public class TalentPerformance implements ClientModInitializer {
         KeyMapping.Category category = KeyMapping.Category.register(
                 Identifier.fromNamespaceAndPath("talentperformance", "main"));
         KeyMapping key = KeyBindingHelper.registerKeyBinding(
-                new KeyMapping("FPS Boost on or off", GLFW.GLFW_KEY_K, category));
+                new KeyMapping("Open Talent Performance menu", GLFW.GLFW_KEY_K, category));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            while (key.consumeClick()) toggle(mc);
+            while (key.consumeClick()) mc.setScreen(new MenuScreen(this));
         });
 
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("talentperformance", "fps"), (graphics, delta) -> {
             Minecraft mc = Minecraft.getInstance();
+            if (!counter) return;
             String text = mc.getFps() + " FPS" + (boost ? "  BOOST" : "");
             graphics.drawString(mc.font, text, 4, 4, BLUE, true);
         });
     }
 
-    private void toggle(Minecraft mc) {
+    void toggle(Minecraft mc) {
         Options o = mc.options;
         if (!boost) {
             saved.setProperty("render", String.valueOf(o.renderDistance().get()));
@@ -71,6 +74,7 @@ public class TalentPerformance implements ClientModInitializer {
             o.particles().set(ParticleStatus.MINIMAL);
             o.cloudStatus().set(CloudStatus.OFF);
             boost = true;
+            noParticles = true;
         } else {
             o.renderDistance().set(Integer.parseInt(saved.getProperty("render", "12")));
             o.simulationDistance().set(Integer.parseInt(saved.getProperty("simulation", "12")));
@@ -82,6 +86,7 @@ public class TalentPerformance implements ClientModInitializer {
             o.particles().set(ParticleStatus.valueOf(saved.getProperty("particles", "ALL")));
             o.cloudStatus().set(CloudStatus.valueOf(saved.getProperty("clouds", "FANCY")));
             boost = false;
+            noParticles = false;
         }
         o.save();
         save();
@@ -96,11 +101,15 @@ public class TalentPerformance implements ClientModInitializer {
         try (Reader in = Files.newBufferedReader(file)) {
             saved.load(in);
             boost = Boolean.parseBoolean(saved.getProperty("boost", "false"));
+            noParticles = Boolean.parseBoolean(saved.getProperty("noParticles", "false"));
+            counter = Boolean.parseBoolean(saved.getProperty("counter", "true"));
         } catch (Exception ignored) {
         }
     }
 
-    private void save() {
+    void save() {
+        saved.setProperty("noParticles", String.valueOf(noParticles));
+        saved.setProperty("counter", String.valueOf(counter));
         saved.setProperty("boost", String.valueOf(boost));
         try (Writer out = Files.newBufferedWriter(file)) {
             saved.store(out, "Talent Performance");
