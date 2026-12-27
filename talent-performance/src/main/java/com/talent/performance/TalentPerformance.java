@@ -1,0 +1,110 @@
+package com.talent.performance;
+
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.CloudStatus;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ParticleStatus;
+import org.lwjgl.glfw.GLFW;
+
+import java.io.Reader;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+/** K turns FPS Boost on and off. Turning it off puts your old video settings back. */
+public class TalentPerformance implements ClientModInitializer {
+    public static boolean boost;
+    private static final int BLUE = 0xFF6EC3FF;
+    private final Properties saved = new Properties();
+    private Path file;
+
+    @Override
+    public void onInitializeClient() {
+        file = FabricLoader.getInstance().getConfigDir().resolve("talentperformance.properties");
+        load();
+
+        KeyMapping.Category category = KeyMapping.Category.register(
+                Identifier.fromNamespaceAndPath("talentperformance", "main"));
+        KeyMapping key = KeyBindingHelper.registerKeyBinding(
+                new KeyMapping("FPS Boost on or off", GLFW.GLFW_KEY_K, category));
+
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (key.consumeClick()) toggle(mc);
+        });
+
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("talentperformance", "fps"), (graphics, delta) -> {
+            Minecraft mc = Minecraft.getInstance();
+            String text = mc.getFps() + " FPS" + (boost ? "  BOOST" : "");
+            graphics.drawString(mc.font, text, 4, 4, BLUE, true);
+        });
+    }
+
+    private void toggle(Minecraft mc) {
+        Options o = mc.options;
+        if (!boost) {
+            saved.setProperty("render", String.valueOf(o.renderDistance().get()));
+            saved.setProperty("simulation", String.valueOf(o.simulationDistance().get()));
+            saved.setProperty("entityDistance", String.valueOf(o.entityDistanceScaling().get()));
+            saved.setProperty("biomeBlend", String.valueOf(o.biomeBlendRadius().get()));
+            saved.setProperty("maxFps", String.valueOf(o.framerateLimit().get()));
+            saved.setProperty("vsync", String.valueOf(o.enableVsync().get()));
+            saved.setProperty("shadows", String.valueOf(o.entityShadows().get()));
+            saved.setProperty("particles", o.particles().get().name());
+            saved.setProperty("clouds", o.cloudStatus().get().name());
+
+            o.renderDistance().set(Math.min(6, o.renderDistance().get()));
+            o.simulationDistance().set(5);
+            o.entityDistanceScaling().set(0.5);
+            o.biomeBlendRadius().set(0);
+            o.framerateLimit().set(260);
+            o.enableVsync().set(false);
+            o.entityShadows().set(false);
+            o.particles().set(ParticleStatus.MINIMAL);
+            o.cloudStatus().set(CloudStatus.OFF);
+            boost = true;
+        } else {
+            o.renderDistance().set(Integer.parseInt(saved.getProperty("render", "12")));
+            o.simulationDistance().set(Integer.parseInt(saved.getProperty("simulation", "12")));
+            o.entityDistanceScaling().set(Double.parseDouble(saved.getProperty("entityDistance", "1.0")));
+            o.biomeBlendRadius().set(Integer.parseInt(saved.getProperty("biomeBlend", "2")));
+            o.framerateLimit().set(Integer.parseInt(saved.getProperty("maxFps", "120")));
+            o.enableVsync().set(Boolean.parseBoolean(saved.getProperty("vsync", "true")));
+            o.entityShadows().set(Boolean.parseBoolean(saved.getProperty("shadows", "true")));
+            o.particles().set(ParticleStatus.valueOf(saved.getProperty("particles", "ALL")));
+            o.cloudStatus().set(CloudStatus.valueOf(saved.getProperty("clouds", "FANCY")));
+            boost = false;
+        }
+        o.save();
+        save();
+        if (mc.player != null) {
+            mc.player.displayClientMessage(Component.literal(
+                    "[Talent Performance] FPS Boost " + (boost ? "ON" : "OFF")).withColor(BLUE), true);
+        }
+    }
+
+    private void load() {
+        if (!Files.exists(file)) return;
+        try (Reader in = Files.newBufferedReader(file)) {
+            saved.load(in);
+            boost = Boolean.parseBoolean(saved.getProperty("boost", "false"));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void save() {
+        saved.setProperty("boost", String.valueOf(boost));
+        try (Writer out = Files.newBufferedWriter(file)) {
+            saved.store(out, "Talent Performance");
+        } catch (Exception ignored) {
+        }
+    }
+}

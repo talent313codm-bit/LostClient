@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "com.talent.performance.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["ParticleEngineMixin"],
+  "injectors": { "defaultRequire": 1 }
+}
