@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "lostfps",
+  "version": "1.0.0",
+  "name": "Lost FPS",
+  "description": "FPS boost menu (press K), blue CPVP textures and a 3D sword.",
+  "environment": "client",
+  "icon": "assets/icon.png",
+  "entrypoints": {
+    "client": [
+      "com.lost.fps.LostFps"
+    ]
+  },
+  "mixins": [
+    "lostfps.mixins.json"
+  ],
+  "depends": {
+    "minecraft": "1.21.11",
+    "fabricloader": ">=0.19.0",
+    "fabric-api": "*",
+    "java": ">=21"
+  },
+  "recommends": {
+    "sodium": "*"
+  }
+}

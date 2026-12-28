@@ -13,8 +13,8 @@ jobs:
         with:
           gradle-version: 9.2.1
       - run: gradle build
-        working-directory: talent-performance
+        working-directory: lost-fps
       - uses: actions/upload-artifact@v4
         with:
-          name: talent-performance-jar
-          path: talent-performance/build/libs/*.jar
+          name: lost-fps-jar
+          path: lost-fps/build/libs/*.jar
